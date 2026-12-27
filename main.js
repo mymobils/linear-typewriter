@@ -22,7 +22,7 @@ class Options extends PluginSettingTab {
     const choice = (key, name, values) => new Setting(flow).setName(name).addDropdown(menu =>
       menu.addOptions(values).setValue(opts[key]).onChange(value => {
         opts[key] = value;
-        duration.settingEl.hidden = opts.pause !== "vanish";
+        syncRows();
         return save();
       }));
     const range = (key, label, low, high, step, unit) => {
@@ -38,13 +38,41 @@ class Options extends PluginSettingTab {
       return row;
     };
     choice("direction", "Где гасить текст", { both: "С обеих сторон", before: "До курсора", after: "После курсора" });
-    choice("pause", "При остановке", { hold: "Держать", vanish: "Исчезать" });
-    const duration = range("seconds", "Время исчезновения", 1, 30, 1, " с");
+    choice("finish", "Старый текст", { hide: "Полностью скрывать", tint: "Менять цвет", dim: "Оставлять полупрозрачным" });
+    const colorRow = new Setting(flow).setName("Цвет старого текста");
+    const colorInput = colorRow.controlEl.createEl("input", { type: "color" });
+    colorInput.setAttribute("aria-label", "Цвет старого текста");
+    colorInput.style.cssText = "width:48px;height:30px;cursor:pointer";
+    const updateColor = () => {
+      colorInput.value = opts.oldColor;
+      colorRow.setDesc(opts.oldColor);
+      colorRow.descEl.style.color = opts.oldColor;
+    };
+    colorInput.oninput = () => {
+      opts.oldColor = colorInput.value;
+      updateColor();
+      this.plugin.activeFlow?.refresh();
+    };
+    colorInput.onchange = save;
+    colorRow.addButton(b => b.setButtonText("Серый").onClick(() => {
+      opts.oldColor = "#888888";
+      updateColor();
+      return save();
+    }));
+    updateColor();
+    choice("pause", "При остановке", { hold: "Держать", vanish: "Продолжать затухание" });
+    const duration = range("seconds", "Время затухания", 1, 30, 1, " с");
     duration.settingEl.hidden = opts.pause !== "vanish";
     range("clearChars", "Без затухания", 0, 50, 1, " знаков");
     range("trail", "Полное затухание через", 10, 300, 5, " знаков");
-    range("residual", "Остаточная видимость", 0, 50, 5, "%");
-    choice("effect", "Затухание", { fade: "Прозрачность", both: "С лёгким размытием", blur: "С сильным размытием" });
+    const dimRow = range("residual", "Остаточная видимость", 0, 50, 5, "%");
+    const syncRows = () => {
+      duration.settingEl.hidden = opts.pause !== "vanish";
+      dimRow.settingEl.hidden = opts.finish !== "dim";
+      colorRow.settingEl.hidden = opts.finish !== "tint";
+    };
+    syncRows();
+    choice("effect", "Затухание", { fade: "Без размытия", both: "С лёгким размытием", blur: "С сильным размытием" });
 
     const sample = this.containerEl.ownerDocument.createElement("span");
     const preview = () => {
@@ -185,6 +213,8 @@ module.exports = class Typewriter extends Plugin {
 
   async onload() {
     this.options = { direction: "both", clearChars: 10, pause: "hold", trail: 90, seconds: 5, residual: 0, effect: "fade", normalShape: false, normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    this.options.finish ??= this.options.residual ? "dim" : "hide";
+    if (!/^#[0-9a-f]{6}$/i.test(this.options.oldColor)) this.options.oldColor = "#888888";
     if (this.options.shape === "machine") this.options.shape = "bar";
     if (this.options.motion === "strike") this.options.motion = "still";
     const oldNames = new Map([["Courier", "Courier New"], ["Times", "Times New Roman"], ["sans", "sans-serif"], ["mono", "monospace"]]);
@@ -270,14 +300,16 @@ module.exports = class Typewriter extends Plugin {
       paint() {
         if (plugin.activeFlow !== this) return;
         const cm = this.cm, doc = cm.dom.ownerDocument;
-        const { effect, residual } = plugin.options;
+        const { effect, finish, oldColor } = plugin.options;
+        const residual = finish === "dim" ? plugin.options.residual : 0;
+        const target = finish === "tint" ? oldColor : "transparent";
         if (!this.sheet) {
           this.sheet = doc.createElement("style");
           const rules = [];
           for (let i = 0; i <= 48; i++) {
             const amount = (100 - residual) * i / 48;
             const alpha = "calc(" + residual + "% + " + amount + "% * var(--lt-idle, 1))";
-            const mix = "color-mix(in srgb, currentColor " + alpha + ", transparent)";
+            const mix = "color-mix(in srgb, currentColor " + alpha + ", " + target + ")";
             const radius = (effect === "blur" ? .3 : .14) * (1-i/48);
             const shadow = effect === "fade" || i === 48 ? "none" : "0 0 " + radius + "em " + mix;
             rules.push("::highlight(lt-trail-" + i + "){color:" + mix + ";text-shadow:" + shadow + "}");
@@ -366,12 +398,14 @@ module.exports = class Typewriter extends Plugin {
         const before = left ? Array.from(plugin.segmenter.segment(doc.sliceString(start, head))).slice(-trail) : [];
         const after = right ? Array.from(plugin.segmenter.segment(doc.sliceString(head, end))).slice(0, trail) : [];
         const ranges = [];
-        const min = residual / 100;
+        const min = plugin.options.finish === "dim" ? residual / 100 : 0;
         const mark = (from, to, light) => {
           if (from >= to) return;
           if (this.native) return ranges.push({from,to,light});
           const blur = effect === "fade" ? "" : "filter:blur(" + ((1-light)*(effect === "blur" ? .32 : .15)) + "em);";
-          const style = "opacity:calc(" + min + " + " + ((1-min)*light) + " * var(--lt-idle, 1));" + blur;
+          const style = plugin.options.finish === "tint"
+            ? "color:color-mix(in srgb,currentColor calc(" + (100*light) + "% * var(--lt-idle,1))," + plugin.options.oldColor + ");" + blur
+            : "opacity:calc(" + min + " + " + ((1-min)*light) + " * var(--lt-idle, 1));" + blur;
           ranges.push(Decoration.mark({class:"lt-distance",attributes:{style}}).range(from,to));
         };
         const old = this.levels;
