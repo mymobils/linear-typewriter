@@ -11,11 +11,29 @@ class Options extends PluginSettingTab {
         this.plugin.showLetter(sample, ch, i * 95);
       }
     };
+    for (const [key, label, hint] of [
+      ["family", "Шрифт", "Название установленного шрифта, например Courier New. Пустое поле возвращает шрифт Obsidian."],
+      ["size", "Размер шрифта", "От 12 до 60 пикселей. Оставьте пустым для размера из темы."]
+    ]) {
+      new Setting(this.containerEl).setName(label).setDesc(hint).addText(field => {
+        const get = () => this.plugin.options[key] === "auto" ? "" : this.plugin.options[key];
+        field.setPlaceholder("Как в Obsidian").setValue(get());
+        if (key === "size") field.inputEl.inputMode = "decimal";
+        field.onChange(async raw => {
+          let value = raw.trim();
+          if (key === "size" && value) {
+            value = value.replace(",", ".");
+            if (!/^\d+(\.\d+)?$/.test(value) || +value < 12 || +value > 60) return;
+          }
+          this.plugin.options[key] = value || "auto";
+          this.plugin.applyStyle();
+          this.plugin.applyFont(sample);
+          await this.plugin.saveData(this.plugin.options);
+        });
+        field.inputEl.addEventListener("blur", () => field.setValue(get()));
+      });
+    }
     for (const [key, name, choices] of [
-      ["size", "Размер шрифта", { auto: "Как в Obsidian", ...Object.fromEntries(
-        Array.from({ length: 49 }, (_, i) => [String(i + 12), (i + 12) + " px"])) }],
-      ["family", "Шрифт", { auto: "Как в Obsidian", serif: "С засечками", sans: "Без засечек",
-        mono: "Моноширинный", Georgia: "Georgia", Menlo: "Menlo", Courier: "Courier New", Times: "Times New Roman" }],
       ["face", "Начертание", { normal: "Обычное", light: "Светлое", medium: "Среднее",
         bold: "Жирное", italic: "Курсив", boldItalic: "Жирный курсив" }],
       ["shape", "Форма каретки", { bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
@@ -89,6 +107,7 @@ class Options extends PluginSettingTab {
     preview();
     for (const [key, name] of [
       ["fadeDelete", "Плавное исчезновение при удалении"],
+      ["normalCaret", "Использовать цвет курсора в обычном режиме"],
       ["normalLetters", "Использовать появление букв в обычном режиме"],
       ["erase", "Разрешить Backspace в текущем абзаце"],
       ["paste", "Разрешить вставку простого текста"]
@@ -96,6 +115,7 @@ class Options extends PluginSettingTab {
       new Setting(this.containerEl).setName(name).addToggle(toggle =>
         toggle.setValue(this.plugin.options[key]).onChange(async value => {
           this.plugin.options[key] = value;
+          if (key === "normalCaret") this.plugin.applyStyle();
           await this.plugin.saveData(this.plugin.options);
         }));
     }
@@ -103,10 +123,20 @@ class Options extends PluginSettingTab {
 }
 
 module.exports = class Typewriter extends Plugin {
+  editors = new Set();
+
+  updateCaret(dom) {
+    dom.classList.toggle("lt-normal-caret", !!this.options.normalCaret);
+    if (this.options.normalCaret) dom.style.setProperty("--lt-normal-color", this.options.caretColor || "var(--text-accent)");
+    else dom.style.removeProperty("--lt-normal-color");
+  }
+
   async onload() {
-    this.options = { fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    this.options = { normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
     if (this.options.shape === "machine") this.options.shape = "bar";
     if (this.options.motion === "strike") this.options.motion = "still";
+    const oldNames = new Map([["Courier", "Courier New"], ["Times", "Times New Roman"], ["sans", "sans-serif"], ["mono", "monospace"]]);
+    this.options.family = oldNames.get(this.options.family) || this.options.family;
     this.registerEditorExtension(this.letterExtension());
     this.addSettingTab(new Options(this.app, this));
     for (const [id, name, key, action] of [
@@ -282,6 +312,11 @@ module.exports = class Typewriter extends Plugin {
     const { ViewPlugin, Decoration } = require("@codemirror/view");
     const plugin = this;
     return ViewPlugin.fromClass(class {
+      constructor(view) {
+        this.dom = view.dom;
+        plugin.editors.add(this.dom);
+        plugin.updateCaret(this.dom);
+      }
       decorations = Decoration.none;
       serial = 0;
       update(update) {
@@ -325,7 +360,12 @@ module.exports = class Typewriter extends Plugin {
         clearTimeout(this.timer);
         this.timer = setTimeout(() => view.dispatch({}), 400);
       }
-      destroy() { clearTimeout(this.timer); }
+      destroy() {
+        clearTimeout(this.timer);
+        plugin.editors.delete(this.dom);
+        this.dom.classList.remove("lt-normal-caret");
+        this.dom.style.removeProperty("--lt-normal-color");
+      }
     }, { decorations: instance => instance.decorations });
   }
 
@@ -374,18 +414,17 @@ module.exports = class Typewriter extends Plugin {
     element.style.color = this.options.textColor || "var(--text-normal)";
     element.style.backgroundColor = this.options.paperColor || "var(--background-primary)";
     const { size, family, face } = this.options;
-    const fonts = {
-      serif: "serif", sans: "sans-serif", mono: "var(--font-monospace, monospace)",
-      Georgia: "Georgia, serif", Menlo: "Menlo, monospace",
-      Courier: '"Courier New", monospace', Times: '"Times New Roman", serif'
-    };
-    element.style.fontFamily = fonts[family] || "var(--font-text, serif)";
+    const fallback = "var(--font-text, serif)";
+    element.style.fontFamily = !family || family === "auto" ? fallback :
+      ["serif", "sans-serif", "monospace", "system-ui"].includes(family) ? family :
+      JSON.stringify(family) + ", " + fallback;
     element.style.fontSize = Number(size) ? size + "px" : "var(--font-text-size, 18px)";
     element.style.fontWeight = String(({ light: 300, medium: 500, bold: 700, boldItalic: 700 })[face] || 400);
     element.style.fontStyle = ["italic", "boldItalic"].includes(face) ? "italic" : "normal";
   }
 
   applyStyle() {
+    for (const dom of this.editors) this.updateCaret(dom);
     const s = this.session;
     if (!s) return;
 

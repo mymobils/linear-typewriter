@@ -79,3 +79,10 @@
   margin-left: 2px;
   background: var(--lt-caret-color, var(--text-accent));
 }
+.markdown-source-view .cm-editor.lt-normal-caret .cm-content,
+.markdown-source-view .cm-editor.lt-normal-caret .cm-line {
+  caret-color: var(--lt-normal-color) !important;
+}
+.markdown-source-view .cm-editor.lt-normal-caret .cm-cursor {
+  border-left-color: var(--lt-normal-color) !important;
+}
