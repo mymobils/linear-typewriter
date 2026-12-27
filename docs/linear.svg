@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="238" viewBox="0 0 1080 238">
+  <rect width="1080" height="238" rx="16" fill="#262626"/>
+  <defs><linearGradient id="fade"><stop stop-color="#262626"/><stop offset=".84" stop-color="#fcf2ce"/></linearGradient></defs>
+  <g font-family="Menlo, Consolas, monospace" font-size="29" fill="#fcf2ce">
+    <text x="539" y="129" text-anchor="end" textLength="524" lengthAdjust="spacingAndGlyphs" fill="url(#fade)">В окнах зажигались первые огни</text>
+    <rect x="540" y="132" width="20" height="4" fill="#ff961b"/>
+  </g>
+</svg>
