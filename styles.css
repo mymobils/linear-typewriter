@@ -123,4 +123,3 @@
 .lt-section input[type=text] { max-width: 13em; }
 .lt-guide { padding: 12px 14px; background: var(--background-secondary); border-radius: 8px; }
 .lt-guide p { margin: 6px 0; font-size: var(--font-ui-small); }
-.lt-guide small { color: var(--text-muted); }

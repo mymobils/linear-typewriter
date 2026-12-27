@@ -171,7 +171,6 @@ class Options extends PluginSettingTab {
     guide.createEl("strong", {text:"Два режима набора"});
     guide.createEl("p", {text:"Линейный набор — одна строка движется влево, каретка остаётся в центре. «Чистый лист» скрывает панели."});
     guide.createEl("p", {text:"Исчезающий текст — обычный редактор с затуханием вокруг каретки. Переносы, выравнивание и положение текста сохраняются."});
-    guide.createEl("small", {text:"Запуск через палитру команд. На Mac — ⌘⌥⇧L и ⌘⌥⇧D, на Windows и Linux — Ctrl+Alt+Shift+L и Ctrl+Alt+Shift+D. Выход — Esc."});
     if (sample.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       new Setting(cursor).setName("Разрешить анимацию букв при уменьшении движения")
         .setDesc("Система ограничивает движение. Включите, чтобы увидеть выбранный эффект.")
