@@ -1,8 +1,8 @@
 {
   "id": "linear-typewriter",
   "name": "Linear Typewriter",
-  "version": "1.5.0",
-  "minAppVersion": "1.5.0",
+  "version": "1.6.0",
+  "minAppVersion": "1.6.0",
   "description": "Набор в одну строку с неподвижной кареткой и режимом чистого листа.",
   "author": "Codex",
   "isDesktopOnly": true

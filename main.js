@@ -86,6 +86,7 @@ class Options extends PluginSettingTab {
     }
     preview();
     for (const [key, name] of [
+      ["normalLetters", "Использовать появление букв в обычном режиме"],
       ["erase", "Разрешить Backspace в текущем абзаце"],
       ["paste", "Разрешить вставку простого текста"]
     ]) {
@@ -103,6 +104,7 @@ module.exports = class Typewriter extends Plugin {
     this.options = { size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
     if (this.options.shape === "machine") this.options.shape = "bar";
     if (this.options.motion === "strike") this.options.motion = "still";
+    this.registerEditorExtension(this.letterExtension());
     this.addSettingTab(new Options(this.app, this));
     for (const [id, name, key, action] of [
       ["toggle", "Линейный набор", "l", () => this.session ? this.stop() : this.start()],
@@ -226,16 +228,75 @@ module.exports = class Typewriter extends Plugin {
     focus();
   }
 
-  showLetter(line, text, delay = 0) {
-    const doc = line.ownerDocument;
+  letterExtension() {
+    const { ViewPlugin, Decoration } = require("@codemirror/view");
+    const plugin = this;
+    return ViewPlugin.fromClass(class {
+      decorations = Decoration.none;
+      serial = 0;
+      update(update) {
+        const view = update.view;
+        const now = performance.now();
+        this.decorations = this.decorations.map(update.changes);
+        if (this.decorations.size) {
+          this.decorations = this.decorations.update({
+            filter: (from, to, mark) => from < to && mark.spec.until > now
+          });
+        }
+        if (!update.docChanged || !plugin.options.normalLetters || plugin.session ||
+            view.composing || !view.hasFocus || !plugin.letterStart(view.dom.ownerDocument)) return;
+        const add = [];
+        for (const tr of update.transactions) {
+          if (tr.state !== update.state) continue;
+          if (!tr.isUserEvent("input.type") || tr.isUserEvent("input.type.compose")) continue;
+          tr.changes.iterChanges((a, b, from, to, inserted) => {
+            if (from === to || to - from > 12 || inserted.lines !== 1 || !inserted.toString().trim()) return;
+            const id = String(++this.serial);
+            const mark = Decoration.mark({
+              attributes: { "data-lt-letter": id, style: "position:relative" }, until: now + 350
+            });
+            add.push(mark.range(from, to));
+          });
+        }
+        if (!add.length) return;
+        this.decorations = this.decorations.update({ add, sort: true });
+        queueMicrotask(() => {
+          for (const range of add) {
+            const id = range.value.spec.attributes["data-lt-letter"];
+            for (const el of view.contentDOM.querySelectorAll('[data-lt-letter="' + id + '"]')) {
+              const start = plugin.letterStart(el.ownerDocument, true);
+              if (!start) continue;
+              el.animate([start, { opacity: 1, top: "0px", filter: "none" }], plugin.timing());
+            }
+          }
+        });
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => view.dispatch({}), 400);
+      }
+      destroy() { clearTimeout(this.timer); }
+    }, { decorations: instance => instance.decorations });
+  }
+
+  timing(delay = 0) {
+    return { duration: 330, delay, fill: "backwards", easing: "cubic-bezier(.22,.45,.32,1)" };
+  }
+
+  letterStart(doc, inline = false) {
     const start = {
       ink: { opacity: 0 },
       focus: { opacity: .35, filter: "blur(.29em)" },
-      drop: { opacity: .2, transform: "translateY(-.52em)" },
-      lift: { opacity: .2, transform: "translateY(.52em)" }
+      drop: { opacity: .2, ...(inline ? { top: "-.52em" } : { transform: "translateY(-.52em)" }) },
+      lift: { opacity: .2, ...(inline ? { top: ".52em" } : { transform: "translateY(.52em)" }) }
     }[this.options.letters];
     if (!start || (!this.options.allowMotion &&
-        doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+        doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches)) return null;
+    return start;
+  }
+
+  showLetter(line, text, delay = 0) {
+    const doc = line.ownerDocument;
+    const start = this.letterStart(doc);
+    if (!start) {
       line.append(text);
       line.normalize();
       return;
@@ -251,7 +312,7 @@ module.exports = class Typewriter extends Plugin {
     };
     try {
       const animation = letter.animate([start, { opacity: 1, filter: "none", transform: "none" }],
-        { duration: 330, delay, fill: "backwards", easing: "cubic-bezier(.22,.45,.32,1)" });
+        this.timing(delay));
       animation.onfinish = animation.oncancel = finish;
     } catch { finish(); }
   }
