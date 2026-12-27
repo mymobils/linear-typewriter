@@ -11,7 +11,7 @@ class Options extends PluginSettingTab {
     };
     const flow = group("Исчезающий текст", true);
     const type = group("Шрифт и цвета линейного режима");
-    const cursor = group("Каретка и анимация");
+    const cursor = group("Каретка и анимация", true);
     const linear = group("Линейный набор и ввод");
     const normal = group("Обычный редактор");
     const opts = this.plugin.options;
@@ -94,27 +94,12 @@ class Options extends PluginSettingTab {
         field.inputEl.addEventListener("blur", () => field.setValue(get()));
       });
     }
-    for (const [key, name, choices] of [
-      ["face", "Начертание", { normal: "Обычное", light: "Светлое", medium: "Среднее",
-        bold: "Жирное", italic: "Курсив", boldItalic: "Жирный курсив" }],
-      ["shape", "Форма каретки", { bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
-      ["motion", "Анимация каретки", { blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
-      ["letters", "Появление букв", { ink: "Проявление", focus: "Фокус", lift: "Подъём", drop: "Опущение", off: "Без анимации" }],
-      ["fade", "Затухание текста слева", { off: "Выключено", soft: "Слабое", normal: "Среднее", strong: "Сильное" }]
-    ]) {
-      new Setting(key === "face" ? type : key === "fade" ? linear : cursor).setName(name).addDropdown(menu =>
-        menu.addOptions(choices).setValue(this.plugin.options[key]).onChange(async value => {
-          this.plugin.options[key] = value;
-          this.plugin.applyStyle();
-          await this.plugin.saveData(this.plugin.options);
-        }));
-    }
     for (const [key, label, fallback] of [
       ["textColor", "Цвет текста", "#292722"],
       ["paperColor", "Цвет фона", "#faf6eb"],
-      ["caretColor", "Цвет курсора", "#8657dd"]
+      ["caretColor", "Цвет каретки", "#8657dd"]
     ]) {
-      const row = new Setting(type).setName(label);
+      const row = new Setting(key === "caretColor" ? cursor : type).setName(label);
       const picker = this.containerEl.ownerDocument.createElement("input");
       picker.type = "color";
       picker.setAttribute("aria-label", label);
@@ -149,6 +134,28 @@ class Options extends PluginSettingTab {
         await this.plugin.saveData(this.plugin.options);
       }));
     }
+    new Setting(cursor).setName("Использовать этот цвет в обычном редакторе")
+      .setDesc("Включая режим «Исчезающий текст».")
+      .addToggle(toggle => toggle.setValue(opts.normalCaret).onChange(value => {
+        opts.normalCaret = value;
+        this.plugin.applyStyle();
+        return this.plugin.saveData(opts);
+      }));
+    for (const [key, name, choices] of [
+      ["face", "Начертание", { normal: "Обычное", light: "Светлое", medium: "Среднее",
+        bold: "Жирное", italic: "Курсив", boldItalic: "Жирный курсив" }],
+      ["shape", "Форма каретки", { bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
+      ["motion", "Анимация каретки", { blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
+      ["letters", "Появление букв", { ink: "Проявление", focus: "Фокус", lift: "Подъём", drop: "Опущение", off: "Без анимации" }],
+      ["fade", "Затухание текста слева", { off: "Выключено", soft: "Слабое", normal: "Среднее", strong: "Сильное" }]
+    ]) {
+      new Setting(key === "face" ? type : key === "fade" ? linear : cursor).setName(name).addDropdown(menu =>
+        menu.addOptions(choices).setValue(this.plugin.options[key]).onChange(async value => {
+          this.plugin.options[key] = value;
+          this.plugin.applyStyle();
+          await this.plugin.saveData(this.plugin.options);
+        }));
+    }
     const guide = this.containerEl.createDiv({cls:"lt-guide"});
     this.containerEl.prepend(guide);
     guide.createEl("strong", {text:"Два режима набора"});
@@ -165,7 +172,6 @@ class Options extends PluginSettingTab {
     for (const [key, name] of [
       ["fadeDelete", "Плавное исчезновение при удалении"],
       ["normalShape", "Использовать форму каретки в обычном режиме"],
-      ["normalCaret", "Использовать цвет курсора в обычном режиме"],
       ["normalLetters", "Использовать появление букв в обычном режиме"],
       ["erase", "Разрешить Backspace в текущем абзаце"],
       ["paste", "Разрешить вставку простого текста"]
@@ -173,7 +179,7 @@ class Options extends PluginSettingTab {
       new Setting(key.startsWith("normal") ? normal : key === "fadeDelete" ? cursor : linear).setName(name).addToggle(toggle =>
         toggle.setValue(this.plugin.options[key]).onChange(async value => {
           this.plugin.options[key] = value;
-          if (key === "normalCaret" || key === "normalShape") this.plugin.applyStyle();
+          if (key === "normalShape") this.plugin.applyStyle();
           await this.plugin.saveData(this.plugin.options);
         }));
     }
