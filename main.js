@@ -31,9 +31,49 @@ class Options extends PluginSettingTab {
           await this.plugin.saveData(this.plugin.options);
         }));
     }
+    for (const [key, label, fallback] of [
+      ["textColor", "Цвет текста", "#292722"],
+      ["paperColor", "Цвет фона", "#faf6eb"]
+    ]) {
+      const row = new Setting(this.containerEl).setName(label);
+      const picker = sample.ownerDocument.createElement("input");
+      picker.type = "color";
+      picker.setAttribute("aria-label", label);
+      picker.style.cssText = "width:48px;height:30px;cursor:pointer";
+      row.controlEl.append(picker);
+      const refresh = () => {
+        const color = this.plugin.options[key];
+        row.setDesc(color || "Из темы Obsidian");
+        this.plugin.applyFont(sample);
+        this.plugin.applyStyle();
+      };
+      const reset = () => {
+        const probe = sample.ownerDocument.createElement("span");
+        probe.style.color = key === "textColor" ? "var(--text-normal)" : "var(--background-primary)";
+        row.controlEl.append(probe);
+        const rgb = probe.ownerDocument.defaultView.getComputedStyle(probe).color;
+        probe.remove();
+        const channels = rgb.match(/^rgba?[(](\d+), (\d+), (\d+)/);
+        picker.value = channels ? "#" + channels.slice(1).map(n => Number(n).toString(16).padStart(2, "0")).join("") : fallback;
+      };
+      if (this.plugin.options[key]) picker.value = this.plugin.options[key];
+      else reset();
+      refresh();
+      picker.oninput = () => {
+        this.plugin.options[key] = picker.value;
+        refresh();
+      };
+      picker.onchange = () => this.plugin.saveData(this.plugin.options);
+      row.addButton(b => b.setButtonText("Из темы").onClick(async () => {
+        delete this.plugin.options[key];
+        reset();
+        refresh();
+        await this.plugin.saveData(this.plugin.options);
+      }));
+    }
     new Setting(this.containerEl).setName("Проверка эффекта")
       .addButton(b => b.setButtonText("Повторить").onClick(preview));
-    sample.style.cssText = "display:block;text-align:center;line-height:1.6;overflow-wrap:anywhere";
+    sample.style.cssText = "display:block;padding:16px;border-radius:8px;text-align:center;line-height:1.6;overflow-wrap:anywhere";
     this.containerEl.append(sample);
     if (sample.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       new Setting(this.containerEl).setName("Разрешить анимацию букв при уменьшении движения")
@@ -217,6 +257,8 @@ module.exports = class Typewriter extends Plugin {
   }
 
   applyFont(element) {
+    element.style.color = this.options.textColor || "var(--text-normal)";
+    element.style.backgroundColor = this.options.paperColor || "var(--background-primary)";
     const { size, family, face } = this.options;
     const fonts = {
       serif: "serif", sans: "sans-serif", mono: "var(--font-monospace, monospace)",
@@ -234,6 +276,7 @@ module.exports = class Typewriter extends Plugin {
     if (!s) return;
 
     this.applyFont(s.paper);
+    s.caret.style.color = this.options.paperColor || this.options.textColor ? "inherit" : "";
     for (const key of ["shape", "motion", "fade", "letters"]) s.paper.dataset[key] = this.options[key];
   }
 
