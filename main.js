@@ -4,8 +4,9 @@ class Options extends PluginSettingTab {
   display() {
     this.containerEl.empty();
     for (const [key, name, choices] of [
-      ["shape", "Форма каретки", { machine: "Печатная машинка", bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
-      ["motion", "Анимация каретки", { strike: "Удар при наборе", blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
+      ["shape", "Форма каретки", { bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
+      ["motion", "Анимация каретки", { blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
+      ["letters", "Появление букв", { ink: "Проявление", focus: "Фокус", lift: "Подъём", off: "Без анимации" }],
       ["fade", "Затухание текста слева", { off: "Выключено", soft: "Слабое", normal: "Среднее", strong: "Сильное" }]
     ]) {
       new Setting(this.containerEl).setName(name).addDropdown(menu =>
@@ -30,7 +31,9 @@ class Options extends PluginSettingTab {
 
 module.exports = class Typewriter extends Plugin {
   async onload() {
-    this.options = { erase: true, paste: true, shape: "machine", motion: "strike", fade: "normal", ...await this.loadData() };
+    this.options = { erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    if (this.options.shape === "machine") this.options.shape = "bar";
+    if (this.options.motion === "strike") this.options.motion = "still";
     this.addSettingTab(new Options(this.app, this));
     for (const [id, name, key, action] of [
       ["toggle", "Линейный набор", "l", () => this.session ? this.stop() : this.start()],
@@ -148,7 +151,7 @@ module.exports = class Typewriter extends Plugin {
       }
       const value = input.value;
       input.value = "";
-      line.textContent = s.current;
+      if (line.textContent !== s.current) line.textContent = s.current;
       if (value && this.session === s) this.append(value);
     };
     focus();
@@ -157,8 +160,8 @@ module.exports = class Typewriter extends Plugin {
   applyStyle() {
     const s = this.session;
     if (!s) return;
-    s.hit?.cancel();
-    for (const key of ["shape", "motion", "fade"]) s.paper.dataset[key] = this.options[key];
+
+    for (const key of ["shape", "motion", "fade", "letters"]) s.paper.dataset[key] = this.options[key];
   }
 
   clean() {
@@ -211,14 +214,25 @@ module.exports = class Typewriter extends Plugin {
       s.offset = end - remove + add.length;
       s.current = current;
       s.prefix = prefix;
-      s.line.textContent = current;
-      if (add && this.options.motion === "strike" &&
-          !s.paper.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        s.hit?.cancel();
-        s.hit = s.caret.animate([
-          { translate: "0 0" }, { translate: "0 -0.22em", offset: 0.26 },
-          { translate: "0 0.05em", offset: 0.72 }, { translate: "0 0" }
-        ], { duration: 125, easing: "ease-out" });
+      const doc = s.line.ownerDocument;
+      const animate = add && add.length <= 12 &&
+        current === s.line.textContent + add && this.options.letters !== "off" &&
+        !doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (animate) {
+        const letter = doc.createElement("span");
+        letter.className = "lt-new";
+        letter.textContent = add;
+        const finish = () => {
+          if (letter.parentNode !== s.line) return;
+          letter.replaceWith(doc.createTextNode(add));
+          s.line.normalize();
+        };
+        letter.onanimationend = finish;
+        letter.onanimationcancel = finish;
+        s.line.append(letter);
+        if (!letter.getAnimations().length) finish();
+      } else {
+        s.line.textContent = current;
       }
       return true;
     } catch (error) {
