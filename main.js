@@ -107,6 +107,7 @@ class Options extends PluginSettingTab {
     preview();
     for (const [key, name] of [
       ["fadeDelete", "Плавное исчезновение при удалении"],
+      ["normalShape", "Использовать форму каретки в обычном режиме"],
       ["normalCaret", "Использовать цвет курсора в обычном режиме"],
       ["normalLetters", "Использовать появление букв в обычном режиме"],
       ["erase", "Разрешить Backspace в текущем абзаце"],
@@ -115,7 +116,7 @@ class Options extends PluginSettingTab {
       new Setting(this.containerEl).setName(name).addToggle(toggle =>
         toggle.setValue(this.plugin.options[key]).onChange(async value => {
           this.plugin.options[key] = value;
-          if (key === "normalCaret") this.plugin.applyStyle();
+          if (key === "normalCaret" || key === "normalShape") this.plugin.applyStyle();
           await this.plugin.saveData(this.plugin.options);
         }));
     }
@@ -126,13 +127,15 @@ module.exports = class Typewriter extends Plugin {
   editors = new Set();
 
   updateCaret(dom) {
+    if (this.options.normalShape) dom.dataset.ltShape = this.options.shape;
+    else delete dom.dataset.ltShape;
     dom.classList.toggle("lt-normal-caret", !!this.options.normalCaret);
     if (this.options.normalCaret) dom.style.setProperty("--lt-normal-color", this.options.caretColor || "var(--text-accent)");
     else dom.style.removeProperty("--lt-normal-color");
   }
 
   async onload() {
-    this.options = { normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    this.options = { normalShape: false, normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
     if (this.options.shape === "machine") this.options.shape = "bar";
     if (this.options.motion === "strike") this.options.motion = "still";
     const oldNames = new Map([["Courier", "Courier New"], ["Times", "Times New Roman"], ["sans", "sans-serif"], ["mono", "monospace"]]);
@@ -309,9 +312,16 @@ module.exports = class Typewriter extends Plugin {
   }
 
   letterExtension() {
-    const { ViewPlugin, Decoration } = require("@codemirror/view");
+    const { ViewPlugin, Decoration, layer, RectangleMarker } = require("@codemirror/view");
     const plugin = this;
-    return ViewPlugin.fromClass(class {
+    const cursors = layer({
+      above: true,
+      class: "lt-cursor-layer",
+      update: u => u.focusChanged || u.selectionSet || u.geometryChanged || u.viewportChanged || u.docChanged,
+      markers: view => view.hasFocus ? view.state.selection.ranges.flatMap(range =>
+        range.empty ? RectangleMarker.forRange(view, "lt-editor-cursor", range) : []) : []
+    });
+    return [cursors, ViewPlugin.fromClass(class {
       constructor(view) {
         this.dom = view.dom;
         plugin.editors.add(this.dom);
@@ -363,10 +373,11 @@ module.exports = class Typewriter extends Plugin {
       destroy() {
         clearTimeout(this.timer);
         plugin.editors.delete(this.dom);
+        delete this.dom.dataset.ltShape;
         this.dom.classList.remove("lt-normal-caret");
         this.dom.style.removeProperty("--lt-normal-color");
       }
-    }, { decorations: instance => instance.decorations });
+    }, { decorations: instance => instance.decorations })];
   }
 
   timing(delay = 0) {

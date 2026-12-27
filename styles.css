@@ -86,3 +86,32 @@
 .markdown-source-view .cm-editor.lt-normal-caret .cm-cursor {
   border-left-color: var(--lt-normal-color) !important;
 }
+.lt-editor-cursor { display: none; }
+.markdown-source-view .cm-editor[data-lt-shape] .cm-content,
+.markdown-source-view .cm-editor[data-lt-shape] .cm-content * {
+  caret-color: transparent !important;
+}
+.markdown-source-view .cm-editor[data-lt-shape] .cm-cursorLayer { visibility: hidden !important; }
+.markdown-source-view .cm-editor.cm-focused[data-lt-shape] .lt-editor-cursor {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  width: 1.5px;
+  color: var(--lt-normal-color, var(--caret-color, var(--text-normal)));
+  background: currentColor;
+}
+.markdown-source-view .cm-editor.cm-focused[data-lt-shape="block"] .lt-editor-cursor {
+  width: .62em;
+  opacity: .48;
+}
+.markdown-source-view .cm-editor.cm-focused[data-lt-shape="frame"] .lt-editor-cursor {
+  width: .68em;
+  background: transparent;
+  border: 1.5px solid currentColor;
+}
+.markdown-source-view .cm-editor.cm-focused[data-lt-shape="underline"] .lt-editor-cursor {
+  width: .7em;
+  background: transparent;
+  border-bottom: .14em solid currentColor;
+}
