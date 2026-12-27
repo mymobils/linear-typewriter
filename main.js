@@ -33,7 +33,8 @@ class Options extends PluginSettingTab {
     }
     for (const [key, label, fallback] of [
       ["textColor", "Цвет текста", "#292722"],
-      ["paperColor", "Цвет фона", "#faf6eb"]
+      ["paperColor", "Цвет фона", "#faf6eb"],
+      ["caretColor", "Цвет курсора", "#8657dd"]
     ]) {
       const row = new Setting(this.containerEl).setName(label);
       const picker = sample.ownerDocument.createElement("input");
@@ -49,7 +50,7 @@ class Options extends PluginSettingTab {
       };
       const reset = () => {
         const probe = sample.ownerDocument.createElement("span");
-        probe.style.color = key === "textColor" ? "var(--text-normal)" : "var(--background-primary)";
+        probe.style.color = key === "caretColor" ? "var(--text-accent)" : key === "textColor" ? "var(--text-normal)" : "var(--background-primary)";
         row.controlEl.append(probe);
         const rgb = probe.ownerDocument.defaultView.getComputedStyle(probe).color;
         probe.remove();
@@ -73,6 +74,7 @@ class Options extends PluginSettingTab {
     }
     new Setting(this.containerEl).setName("Проверка эффекта")
       .addButton(b => b.setButtonText("Повторить").onClick(preview));
+    sample.className = "lt-preview";
     sample.style.cssText = "display:block;padding:16px;border-radius:8px;text-align:center;line-height:1.6;overflow-wrap:anywhere";
     this.containerEl.append(sample);
     if (sample.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -368,6 +370,7 @@ module.exports = class Typewriter extends Plugin {
   }
 
   applyFont(element) {
+    element.style.setProperty("--lt-caret-color", this.options.caretColor || "var(--text-accent)");
     element.style.color = this.options.textColor || "var(--text-normal)";
     element.style.backgroundColor = this.options.paperColor || "var(--background-primary)";
     const { size, family, face } = this.options;
@@ -387,7 +390,6 @@ module.exports = class Typewriter extends Plugin {
     if (!s) return;
 
     this.applyFont(s.paper);
-    s.caret.style.color = this.options.paperColor || this.options.textColor ? "inherit" : "";
     for (const key of ["shape", "motion", "fade", "letters"]) s.paper.dataset[key] = this.options[key];
   }
 
