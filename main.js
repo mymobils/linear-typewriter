@@ -1,0 +1,256 @@
+const { Plugin, MarkdownView, Notice, PluginSettingTab, Setting } = require("obsidian");
+
+class Options extends PluginSettingTab {
+  display() {
+    this.containerEl.empty();
+    for (const [key, name, choices] of [
+      ["shape", "Форма каретки", { machine: "Печатная машинка", bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
+      ["motion", "Анимация каретки", { strike: "Удар при наборе", blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
+      ["fade", "Затухание текста слева", { off: "Выключено", soft: "Слабое", normal: "Среднее", strong: "Сильное" }]
+    ]) {
+      new Setting(this.containerEl).setName(name).addDropdown(menu =>
+        menu.addOptions(choices).setValue(this.plugin.options[key]).onChange(async value => {
+          this.plugin.options[key] = value;
+          this.plugin.applyStyle();
+          await this.plugin.saveData(this.plugin.options);
+        }));
+    }
+    for (const [key, name] of [
+      ["erase", "Разрешить Backspace в текущем абзаце"],
+      ["paste", "Разрешить вставку простого текста"]
+    ]) {
+      new Setting(this.containerEl).setName(name).addToggle(toggle =>
+        toggle.setValue(this.plugin.options[key]).onChange(async value => {
+          this.plugin.options[key] = value;
+          await this.plugin.saveData(this.plugin.options);
+        }));
+    }
+  }
+}
+
+module.exports = class Typewriter extends Plugin {
+  async onload() {
+    this.options = { erase: true, paste: true, shape: "machine", motion: "strike", fade: "normal", ...await this.loadData() };
+    this.addSettingTab(new Options(this.app, this));
+    for (const [id, name, key, action] of [
+      ["toggle", "Линейный набор", "l", () => this.session ? this.stop() : this.start()],
+      ["clean", "Чистый лист", "f", () => this.clean()]
+    ]) {
+      this.addCommand({ id, name, hotkeys: [{ modifiers: ["Mod", "Alt", "Shift"], key }], callback: action });
+    }
+    this.addRibbonIcon("type", "Линейный набор", () => this.session ? this.stop() : this.start());
+    const ws = this.app.workspace;
+    for (const event of ["active-leaf-change", "file-open", "layout-change", "resize", "editor-change"]) {
+      this.registerEvent(ws.on(event, () => {
+        const s = this.session;
+        if (!s) return;
+        if (!this.valid(s)) this.stop(false);
+        else if (event === "editor-change") {
+          if (!s.writing && s.editor.getValue() !== s.expected) this.conflict();
+        } else s.fit();
+      }));
+    }
+  }
+
+  valid(s) {
+    return this.app.workspace.getActiveViewOfType(MarkdownView) === s.view &&
+      s.view.file === s.file && s.view.getMode() === "source";
+  }
+
+  start() {
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view?.file || view.getMode() !== "source") {
+      new Notice("Откройте заметку Markdown в режиме редактирования.");
+      return;
+    }
+    const doc = view.contentEl.ownerDocument;
+    const paper = doc.createElement("div");
+    paper.className = "lt-paper";
+    const line = doc.createElement("div");
+    line.className = "lt-line";
+    const input = doc.createElement("textarea");
+    input.className = "lt-input";
+    input.setAttribute("aria-label", "Линейный набор");
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    const strip = doc.createElement("div");
+    strip.className = "lt-strip";
+    strip.append(line);
+    const caret = doc.createElement("div");
+    caret.className = "lt-caret";
+    paper.append(strip, caret, input);
+    doc.body.append(paper);
+    const editor = view.editor;
+    const row = editor.getCursor().line;
+    const current = editor.getLine(row);
+    const offset = editor.posToOffset({ line: row, ch: current.length });
+    line.textContent = current;
+    const s = this.session = {
+      view, file: view.file, editor, paper, line, input, caret,
+      expected: editor.getValue(), current, offset, floor: offset, prefix: "", composing: false,
+      fit() {
+        const r = view.contentEl.getBoundingClientRect();
+        for (const k of ["top", "left", "width", "height"]) paper.style[k] = r[k] + "px";
+      }
+    };
+    this.applyStyle();
+    s.fit();
+    s.observer = new doc.defaultView.ResizeObserver(s.fit);
+    s.observer.observe(view.contentEl);
+    const focus = () => input.focus({ preventScroll: true });
+    paper.onpointerdown = e => { e.preventDefault(); focus(); };
+    for (const type of ["wheel", "dragover", "drop", "contextmenu", "selectstart", "auxclick"]) {
+      paper.addEventListener(type, e => e.preventDefault(), { passive: false });
+    }
+    input.onkeydown = e => {
+      if (s.composing || e.isComposing || e.keyCode === 229) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.altKey && e.shiftKey && ["KeyL", "KeyF"].includes(e.code)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code === "KeyL") this.stop();
+        else this.clean();
+        return;
+      }
+      if (mod && e.code === "KeyP") return;
+      e.stopPropagation();
+      if (mod && e.code === "KeyV") return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (paper.classList.contains("lt-clean")) this.clean();
+        else this.stop();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        this.append("\n");
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        if (!mod && !e.altKey && this.options.erase && s.current) this.erase();
+      } else if ((mod && !e.getModifierState("AltGraph")) ||
+        /^(Arrow.*|PageUp|PageDown|Home|End|Tab|Delete|Insert)$/.test(e.key)) e.preventDefault();
+    };
+    input.onpaste = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.options.paste) this.append(e.clipboardData.getData("text/plain"));
+    };
+    input.onbeforeinput = e => {
+      if (!s.composing && !e.isComposing && e.inputType !== "insertText") e.preventDefault();
+    };
+    input.oncompositionstart = () => { s.composing = true; };
+    input.oncompositionend = () => {
+      s.composing = false;
+      input.oninput();
+    };
+    input.oninput = () => {
+      if (s.composing) {
+        line.textContent = s.current + input.value;
+        return;
+      }
+      const value = input.value;
+      input.value = "";
+      line.textContent = s.current;
+      if (value && this.session === s) this.append(value);
+    };
+    focus();
+  }
+
+  applyStyle() {
+    const s = this.session;
+    if (!s) return;
+    s.hit?.cancel();
+    for (const key of ["shape", "motion", "fade"]) s.paper.dataset[key] = this.options[key];
+  }
+
+  clean() {
+    if (!this.session) this.start();
+    const s = this.session;
+    if (!s) return;
+    s.paper.classList.toggle("lt-clean");
+    s.input.focus({ preventScroll: true });
+  }
+
+  append(value) {
+    const s = this.session;
+    if (!s) return;
+    let base = s.expected.slice(0, s.offset), current = s.current, prefix = s.prefix, commit = false;
+    for (const part of value.split(/(\r\n|[\r\n\u2028\u2029])/)) {
+      if (!part) continue;
+      if (/^[\r\n\u2028\u2029]/.test(part)) {
+        if (current) { current = ""; prefix = ""; commit = true; }
+        continue;
+      }
+      if (!current && (commit || s.offset > s.floor)) {
+        prefix = !base || base.endsWith("\n\n") ? "" : base.endsWith("\n") ? "\n" : "\n\n";
+        base += prefix;
+      }
+      current += part;
+      base += part;
+    }
+    if (this.write(s, 0, base.slice(s.offset), current, prefix) && commit) this.save(s);
+  }
+
+  erase() {
+    const s = this.session;
+    if (s.offset <= s.floor) return;
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s.current);
+    const current = s.current.slice(0, Math.max(s.current.length - (s.offset - s.floor), segments.containing(s.current.length - 1).index));
+    this.write(s, s.current.length - current.length + (current ? 0 : s.prefix.length),
+      "", current, current ? s.prefix : "");
+  }
+
+  write(s, remove, add, current, prefix) {
+    const ed = s.editor;
+    if (!this.valid(s) || ed.getValue() !== s.expected) return this.conflict();
+    const end = s.offset;
+    const next = s.expected.slice(0, end - remove) + add + s.expected.slice(end);
+    s.writing = true;
+    try {
+      if (remove || add) ed.replaceRange(add, ed.offsetToPos(end - remove), ed.offsetToPos(end));
+      if (ed.getValue() !== next) return this.conflict();
+      s.expected = next;
+      s.offset = end - remove + add.length;
+      s.current = current;
+      s.prefix = prefix;
+      s.line.textContent = current;
+      if (add && this.options.motion === "strike" &&
+          !s.paper.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        s.hit?.cancel();
+        s.hit = s.caret.animate([
+          { translate: "0 0" }, { translate: "0 -0.22em", offset: 0.26 },
+          { translate: "0 0.05em", offset: 0.72 }, { translate: "0 0" }
+        ], { duration: 125, easing: "ease-out" });
+      }
+      return true;
+    } catch (error) {
+      console.error(error);
+      this.conflict();
+    } finally { s.writing = false; }
+  }
+
+  conflict() {
+    this.stop(false);
+    new Notice("Набор остановлен. Содержимое редактора изменилось или запись не удалась. Проверьте редактируемую строку.", 9000);
+  }
+
+  save(s) {
+    s.view.save().catch(error => {
+      console.error(error);
+      new Notice("Не удалось сохранить заметку. Проверьте файл.", 10000);
+    });
+  }
+
+  stop(restore = true) {
+    const s = this.session;
+    if (!s) return;
+    this.session = null;
+    s.observer.disconnect();
+    s.paper.remove();
+    if (restore && this.valid(s) && s.editor.getValue() === s.expected) {
+      this.save(s);
+      s.editor.setCursor(s.editor.offsetToPos(s.offset));
+      s.editor.focus();
+    }
+  }
+
+  onunload() { this.stop(); }
+};
