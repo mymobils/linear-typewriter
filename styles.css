@@ -70,15 +70,6 @@
   .lt-paper[data-motion="pulse"]:focus-within .lt-caret { animation: lt-pulse 1.8s ease-in-out infinite; }
 }
 .lt-paper[data-shape="bar"] .lt-caret { width: 1.5px; border-radius: 1px; }
-.lt-preview::after {
-  content: "";
-  display: inline-block;
-  vertical-align: middle;
-  height: 1.15em;
-  width: 2px;
-  margin-left: 2px;
-  background: var(--lt-caret-color, var(--text-accent));
-}
 .markdown-source-view .cm-editor.lt-normal-caret .cm-content,
 .markdown-source-view .cm-editor.lt-normal-caret .cm-line {
   caret-color: var(--lt-normal-color) !important;

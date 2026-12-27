@@ -73,14 +73,6 @@ class Options extends PluginSettingTab {
     };
     syncRows();
 
-    const sample = this.containerEl.ownerDocument.createElement("span");
-    const preview = () => {
-      this.plugin.applyFont(sample);
-      sample.replaceChildren();
-      for (const [i, ch] of [..."Пример"].entries()) {
-        this.plugin.showLetter(sample, ch, i * 95);
-      }
-    };
     for (const [key, label, hint] of [
       ["family", "Шрифт", "Название установленного шрифта, например Courier New. Пустое поле возвращает шрифт Obsidian."],
       ["size", "Размер шрифта", "От 12 до 60 пикселей. Оставьте пустым для размера из темы."]
@@ -97,7 +89,6 @@ class Options extends PluginSettingTab {
           }
           this.plugin.options[key] = value || "auto";
           this.plugin.applyStyle();
-          this.plugin.applyFont(sample);
           await this.plugin.saveData(this.plugin.options);
         });
         field.inputEl.addEventListener("blur", () => field.setValue(get()));
@@ -115,7 +106,6 @@ class Options extends PluginSettingTab {
         menu.addOptions(choices).setValue(this.plugin.options[key]).onChange(async value => {
           this.plugin.options[key] = value;
           this.plugin.applyStyle();
-          preview();
           await this.plugin.saveData(this.plugin.options);
         }));
     }
@@ -125,7 +115,7 @@ class Options extends PluginSettingTab {
       ["caretColor", "Цвет курсора", "#8657dd"]
     ]) {
       const row = new Setting(type).setName(label);
-      const picker = sample.ownerDocument.createElement("input");
+      const picker = this.containerEl.ownerDocument.createElement("input");
       picker.type = "color";
       picker.setAttribute("aria-label", label);
       picker.style.cssText = "width:48px;height:30px;cursor:pointer";
@@ -133,11 +123,10 @@ class Options extends PluginSettingTab {
       const refresh = () => {
         const color = this.plugin.options[key];
         row.setDesc(color || "Из темы Obsidian");
-        this.plugin.applyFont(sample);
         this.plugin.applyStyle();
       };
       const reset = () => {
-        const probe = sample.ownerDocument.createElement("span");
+        const probe = this.containerEl.ownerDocument.createElement("span");
         probe.style.color = key === "caretColor" ? "var(--text-accent)" : key === "textColor" ? "var(--text-normal)" : "var(--background-primary)";
         row.controlEl.append(probe);
         const rgb = probe.ownerDocument.defaultView.getComputedStyle(probe).color;
@@ -160,26 +149,19 @@ class Options extends PluginSettingTab {
         await this.plugin.saveData(this.plugin.options);
       }));
     }
-    new Setting(cursor).setName("Проверка эффекта")
-      .addButton(b => b.setButtonText("Повторить").onClick(preview));
-    sample.className = "lt-preview";
-    sample.style.cssText = "display:block;padding:16px;border-radius:8px;text-align:center;line-height:1.6;overflow-wrap:anywhere";
-    type.querySelector("summary").after(sample);
     const guide = this.containerEl.createDiv({cls:"lt-guide"});
     this.containerEl.prepend(guide);
     guide.createEl("strong", {text:"Два режима набора"});
     guide.createEl("p", {text:"Линейный набор — одна строка движется влево, каретка остаётся в центре. «Чистый лист» скрывает панели."});
     guide.createEl("p", {text:"Исчезающий текст — обычный редактор с затуханием вокруг каретки. Переносы, выравнивание и положение текста сохраняются."});
-    if (sample.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (this.containerEl.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       new Setting(cursor).setName("Разрешить анимацию букв при уменьшении движения")
         .setDesc("Система ограничивает движение. Включите, чтобы увидеть выбранный эффект.")
         .addToggle(t => t.setValue(!!this.plugin.options.allowMotion).onChange(async value => {
           this.plugin.options.allowMotion = value;
-          preview();
           await this.plugin.saveData(this.plugin.options);
         }));
     }
-    preview();
     for (const [key, name] of [
       ["fadeDelete", "Плавное исчезновение при удалении"],
       ["normalShape", "Использовать форму каретки в обычном режиме"],
