@@ -236,7 +236,7 @@ module.exports = class Typewriter extends Plugin {
         if (!s) return;
         if (!this.valid(s)) this.stop(false);
         else if (event === "editor-change") {
-          if (!s.writing && s.editor.getValue() !== s.expected) this.conflict();
+          if (!s.writing && !this.unchanged(s)) this.conflict();
         } else s.fit();
       }));
     }
@@ -276,6 +276,7 @@ module.exports = class Typewriter extends Plugin {
   flowExtension() {
     const { Decoration, ViewPlugin } = require("@codemirror/view");
     const plugin = this;
+    const steps = 24;
     return ViewPlugin.fromClass(class {
       decorations = Decoration.none;
       constructor(cm) {
@@ -287,7 +288,7 @@ module.exports = class Typewriter extends Plugin {
       }
       clear() {
         clearTimeout(this.timer);
-        cancelAnimationFrame(this.frame);
+        clearTimeout(this.frame);
         this.cm.dom.style.removeProperty("--lt-idle");
       }
       removePaint() {
@@ -316,7 +317,7 @@ module.exports = class Typewriter extends Plugin {
             const { from, to, light } = this.ranges[n];
             if (from >= end) break;
             if (light === 1 && plugin.options.pause === "hold") continue;
-            const i = Math.round(light * 48);
+            const i = Math.round(light * steps);
             let source = "transparent";
             if (i || residual) {
               if (!colors.has(el)) colors.set(el, this.win.getComputedStyle(el).color);
@@ -324,9 +325,10 @@ module.exports = class Typewriter extends Plugin {
             }
             if (!palette.has(source)) palette.set(source, palette.size);
             const key = "lt-trail-" + palette.get(source) + "-" + i;
-            const range = doc.createRange();
-            range.setStart(node, Math.max(0, from - start));
-            range.setEnd(node, Math.min(node.length, to - start));
+            const range = new this.win.StaticRange({
+              startContainer: node, startOffset: Math.max(0, from - start),
+              endContainer: node, endOffset: Math.min(node.length, to - start)
+            });
             if (!groups.has(key)) groups.set(key, new this.win.Highlight());
             groups.get(key).add(range);
           }
@@ -336,8 +338,8 @@ module.exports = class Typewriter extends Plugin {
           this.palette = signature;
           const rules = [];
           for (const [source, id] of palette) {
-            for (let i = 0; i <= 48; i++) {
-              const amount = (100 - residual) * i / 48;
+            for (let i = 0; i <= steps; i++) {
+              const amount = (100 - residual) * i / steps;
               const alpha = "calc(" + residual + "% + " + amount + "% * var(--lt-idle, 1))";
               const mix = "color-mix(in srgb, " + source + " " + alpha + ", " + target + ")";
               rules.push("::highlight(lt-trail-" + id + "-" + i + "){color:" + mix + ";text-shadow:none}");
@@ -380,12 +382,15 @@ module.exports = class Typewriter extends Plugin {
         if (plugin.options.pause !== "vanish") return;
         this.timer = setTimeout(() => {
           const start = performance.now();
-          const draw = now => {
-            this.factor = Math.max(0, Math.min(1, 1 - (now - start) / (1000 * plugin.options.seconds)));
+          const duration = plugin.options.seconds * 1000;
+          const interval = Math.max(50, duration / 100);
+          const draw = () => {
+            const remaining = Math.max(0, duration - (performance.now() - start));
+            this.factor = remaining / duration;
             this.cm.dom.style.setProperty("--lt-idle", String(this.factor));
-            if (this.factor) this.frame = requestAnimationFrame(draw);
+            if (remaining) this.frame = setTimeout(draw, Math.min(interval, remaining));
           };
-          this.frame = requestAnimationFrame(draw);
+          this.frame = setTimeout(draw, interval);
         }, 700);
       }
       update(u) {
@@ -400,8 +405,7 @@ module.exports = class Typewriter extends Plugin {
           this.levels = next;
           this.schedule();
         }
-        if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged)
-          this.rebuild();
+        if (u.docChanged || u.selectionSet) this.rebuild();
         else if (this.native) this.queuePaint();
       }
       build() {
@@ -411,13 +415,33 @@ module.exports = class Typewriter extends Plugin {
         const left = direction !== "after", right = direction !== "before";
         const start = Math.max(0, head - trail * 8);
         const end = Math.min(doc.length, head + trail * 8);
-        const before = left ? Array.from(plugin.segmenter.segment(doc.sliceString(start, head))).slice(-trail) : [];
-        const after = right ? Array.from(plugin.segmenter.segment(doc.sliceString(head, end))).slice(0, trail) : [];
+        // Fast path for plain Cyrillic and Latin. Preserve combined characters elsewhere.
+        const split = (from, to, backwards) => {
+          const text = doc.sliceString(from, to);
+          if (/[^\x00-\u02ff\u0400-\u0482\u048a-\u052f\u2010-\u2026]/.test(text)) {
+            const parts = Array.from(plugin.segmenter.segment(text));
+            return backwards ? parts.slice(-trail) : parts.slice(0, trail);
+          }
+          const count = Math.min(trail, text.length);
+          const offset = backwards ? text.length - count : 0;
+          const parts = [];
+          for (let i = offset; i < offset + count; i++) parts.push({ index: i, segment: text[i] });
+          return parts;
+        };
+        const before = left ? split(start, head, true) : [];
+        const after = right ? split(head, end, false) : [];
         const ranges = [];
         const min = plugin.options.finish === "dim" ? residual / 100 : 0;
         const mark = (from, to, light) => {
           if (from >= to) return;
-          if (this.native) return ranges.push({from,to,light});
+          if (this.native) {
+            const bucket = Math.round(light * steps);
+            const prev = ranges.at(-1);
+            if (prev && prev.to === from && prev.bucket === bucket && (prev.light === 1) === (light === 1)) {
+              prev.to = to;
+            } else ranges.push({from,to,light,bucket});
+            return;
+          }
           const style = plugin.options.finish === "tint"
             ? "color:color-mix(in srgb,currentColor calc(" + (100*light) + "% * var(--lt-idle,1))," + plugin.options.oldColor + ");"
             : "opacity:calc(" + min + " + " + ((1-min)*light) + " * var(--lt-idle, 1));";
@@ -623,6 +647,7 @@ module.exports = class Typewriter extends Plugin {
       serial = 0;
       update(update) {
         const view = update.view;
+        if (!this.decorations.size && (!update.docChanged || !plugin.options.normalLetters || plugin.session)) return;
         const now = performance.now();
         this.decorations = this.decorations.map(update.changes);
         if (this.decorations.size) {
@@ -747,7 +772,8 @@ module.exports = class Typewriter extends Plugin {
   append(value) {
     const s = this.session;
     if (!s) return;
-    let base = s.expected.slice(0, s.offset), current = s.current, prefix = s.prefix, commit = false;
+    const tail = s.expected.slice(Math.max(0, s.offset - 2), s.offset);
+    let base = tail, current = s.current, prefix = s.prefix, commit = false;
     for (const part of value.split(/(\r\n|[\r\n\u2028\u2029])/)) {
       if (!part) continue;
       if (/^[\r\n\u2028\u2029]/.test(part)) {
@@ -761,13 +787,13 @@ module.exports = class Typewriter extends Plugin {
       current += part;
       base += part;
     }
-    if (this.write(s, 0, base.slice(s.offset), current, prefix) && commit) this.save(s);
+    if (this.write(s, 0, base.slice(tail.length), current, prefix) && commit) this.save(s);
   }
 
   erase() {
     const s = this.session;
     if (s.offset <= s.floor) return;
-    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s.current);
+    const segments = this.segmenter.segment(s.current);
     const current = s.current.slice(0, Math.max(s.current.length - (s.offset - s.floor), segments.containing(s.current.length - 1).index));
     const removed = s.current.slice(current.length);
     const fade = this.canFade(s.paper.ownerDocument);
@@ -782,16 +808,23 @@ module.exports = class Typewriter extends Plugin {
     this.fadeGlyph(s.paper, removed, { right: "50%", top: "50%", transform: "translateY(-50%)" });
   }
 
+  unchanged(s) {
+    // CodeMirror documents are immutable. Recheck the text whenever identity changes.
+    return (s.verifiedDoc && s.verifiedDoc === s.editor.cm?.state?.doc) ||
+      s.editor.getValue() === s.expected;
+  }
+
   write(s, remove, add, current, prefix) {
     const ed = s.editor;
-    if (!this.valid(s) || ed.getValue() !== s.expected) return this.conflict();
+    if (!this.valid(s) || !this.unchanged(s)) return this.conflict();
     const end = s.offset;
     const next = s.expected.slice(0, end - remove) + add + s.expected.slice(end);
     s.writing = true;
     try {
       if (remove || add) ed.replaceRange(add, ed.offsetToPos(end - remove), ed.offsetToPos(end));
       if (ed.getValue() !== next) return this.conflict();
-      if (next !== s.expected) s.changed = true;
+      s.verifiedDoc = ed.cm?.state?.doc;
+      if (remove || add) s.changed = true;
       s.expected = next;
       s.offset = end - remove + add.length;
       s.current = current;
