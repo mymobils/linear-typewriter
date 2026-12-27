@@ -1,0 +1,26 @@
+name: BRAT release
+on:
+  push:
+    tags: ['[0-9]*.[0-9]*.[0-9]*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish Obsidian files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=$(jq -er '.version' manifest.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$version" = "$GITHUB_REF_NAME"; fi
+          node --check main.js
+          files=(main.js styles.css manifest.json)
+          if [[ -f "MYNOTES-$version.zip" ]]; then files+=("MYNOTES-$version.zip"); fi
+          gh release create "$version" "${files[@]}" --target "$GITHUB_SHA" --title "Linear Typewriter $version" --notes "Obsidian BRAT · mymobils/linear-typewriter"
