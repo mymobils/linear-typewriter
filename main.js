@@ -72,7 +72,6 @@ class Options extends PluginSettingTab {
       colorRow.settingEl.hidden = opts.finish !== "tint";
     };
     syncRows();
-    choice("effect", "Затухание", { fade: "Без размытия", both: "С лёгким размытием", blur: "С сильным размытием" });
 
     const sample = this.containerEl.ownerDocument.createElement("span");
     const preview = () => {
@@ -211,7 +210,7 @@ module.exports = class Typewriter extends Plugin {
   }
 
   async onload() {
-    this.options = { direction: "both", clearChars: 10, pause: "hold", trail: 90, seconds: 5, residual: 0, effect: "fade", normalShape: false, normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    this.options = { direction: "both", clearChars: 10, pause: "hold", trail: 90, seconds: 5, residual: 0, normalShape: false, normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
     this.options.finish ??= this.options.residual ? "dim" : "hide";
     if (!/^#[0-9a-f]{6}$/i.test(this.options.oldColor)) this.options.oldColor = "#888888";
     if (this.options.shape === "machine") this.options.shape = "bar";
@@ -300,7 +299,7 @@ module.exports = class Typewriter extends Plugin {
       paint() {
         if (plugin.activeFlow !== this) return;
         const cm = this.cm, doc = cm.dom.ownerDocument;
-        const { effect, finish, oldColor } = plugin.options;
+        const { finish, oldColor } = plugin.options;
         const residual = finish === "dim" ? plugin.options.residual : 0;
         const target = finish === "tint" ? oldColor : "transparent";
         // Highlight currentColor can resolve to black instead of the originating text.
@@ -341,9 +340,7 @@ module.exports = class Typewriter extends Plugin {
               const amount = (100 - residual) * i / 48;
               const alpha = "calc(" + residual + "% + " + amount + "% * var(--lt-idle, 1))";
               const mix = "color-mix(in srgb, " + source + " " + alpha + ", " + target + ")";
-              const radius = (effect === "blur" ? .3 : .14) * (1-i/48);
-              const shadow = effect === "fade" || i === 48 ? "none" : "0 0 " + radius + "em " + mix;
-              rules.push("::highlight(lt-trail-" + id + "-" + i + "){color:" + mix + ";text-shadow:" + shadow + "}");
+              rules.push("::highlight(lt-trail-" + id + "-" + i + "){color:" + mix + ";text-shadow:none}");
             }
           }
           this.sheet ??= doc.createElement("style");
@@ -409,7 +406,7 @@ module.exports = class Typewriter extends Plugin {
       }
       build() {
         const { doc, selection } = this.cm.state;
-        const { trail, residual, effect, direction, clearChars } = plugin.options;
+        const { trail, residual, direction, clearChars } = plugin.options;
         const head = selection.main.head;
         const left = direction !== "after", right = direction !== "before";
         const start = Math.max(0, head - trail * 8);
@@ -421,10 +418,9 @@ module.exports = class Typewriter extends Plugin {
         const mark = (from, to, light) => {
           if (from >= to) return;
           if (this.native) return ranges.push({from,to,light});
-          const blur = effect === "fade" ? "" : "filter:blur(" + ((1-light)*(effect === "blur" ? .32 : .15)) + "em);";
           const style = plugin.options.finish === "tint"
-            ? "color:color-mix(in srgb,currentColor calc(" + (100*light) + "% * var(--lt-idle,1))," + plugin.options.oldColor + ");" + blur
-            : "opacity:calc(" + min + " + " + ((1-min)*light) + " * var(--lt-idle, 1));" + blur;
+            ? "color:color-mix(in srgb,currentColor calc(" + (100*light) + "% * var(--lt-idle,1))," + plugin.options.oldColor + ");"
+            : "opacity:calc(" + min + " + " + ((1-min)*light) + " * var(--lt-idle, 1));";
           ranges.push(Decoration.mark({class:"lt-distance",attributes:{style}}).range(from,to));
         };
         const old = this.levels;
