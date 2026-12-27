@@ -13,7 +13,7 @@ class Options extends PluginSettingTab {
     for (const [key, name, choices] of [
       ["shape", "Форма каретки", { bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
       ["motion", "Анимация каретки", { blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
-      ["letters", "Появление букв", { ink: "Проявление", focus: "Фокус", lift: "Подъём", off: "Без анимации" }],
+      ["letters", "Появление букв", { ink: "Проявление", focus: "Фокус", lift: "Подъём", drop: "Опущение", off: "Без анимации" }],
       ["fade", "Затухание текста слева", { off: "Выключено", soft: "Слабое", normal: "Среднее", strong: "Сильное" }]
     ]) {
       new Setting(this.containerEl).setName(name).addDropdown(menu =>
@@ -184,6 +184,7 @@ module.exports = class Typewriter extends Plugin {
     const start = {
       ink: { opacity: 0 },
       focus: { opacity: .35, filter: "blur(.29em)" },
+      drop: { opacity: .2, transform: "translateY(-.52em)" },
       lift: { opacity: .2, transform: "translateY(.52em)" }
     }[this.options.letters];
     if (!start || (!this.options.allowMotion &&
