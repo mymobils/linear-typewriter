@@ -3,6 +3,13 @@ const { Plugin, MarkdownView, Notice, PluginSettingTab, Setting } = require("obs
 class Options extends PluginSettingTab {
   display() {
     this.containerEl.empty();
+    const sample = this.containerEl.ownerDocument.createElement("span");
+    const preview = () => {
+      sample.replaceChildren();
+      for (const [i, ch] of [..."Пример"].entries()) {
+        this.plugin.showLetter(sample, ch, i * 95);
+      }
+    };
     for (const [key, name, choices] of [
       ["shape", "Форма каретки", { bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
       ["motion", "Анимация каретки", { blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
@@ -13,9 +20,24 @@ class Options extends PluginSettingTab {
         menu.addOptions(choices).setValue(this.plugin.options[key]).onChange(async value => {
           this.plugin.options[key] = value;
           this.plugin.applyStyle();
+          preview();
           await this.plugin.saveData(this.plugin.options);
         }));
     }
+    const demo = new Setting(this.containerEl).setName("Проверка эффекта")
+      .addButton(b => b.setButtonText("Повторить").onClick(preview));
+    sample.style.fontSize = "22px";
+    demo.controlEl.prepend(sample);
+    if (sample.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      new Setting(this.containerEl).setName("Разрешить анимацию букв при уменьшении движения")
+        .setDesc("Система ограничивает движение. Включите, чтобы увидеть выбранный эффект.")
+        .addToggle(t => t.setValue(!!this.plugin.options.allowMotion).onChange(async value => {
+          this.plugin.options.allowMotion = value;
+          preview();
+          await this.plugin.saveData(this.plugin.options);
+        }));
+    }
+    preview();
     for (const [key, name] of [
       ["erase", "Разрешить Backspace в текущем абзаце"],
       ["paste", "Разрешить вставку простого текста"]
@@ -157,6 +179,35 @@ module.exports = class Typewriter extends Plugin {
     focus();
   }
 
+  showLetter(line, text, delay = 0) {
+    const doc = line.ownerDocument;
+    const start = {
+      ink: { opacity: 0 },
+      focus: { opacity: .35, filter: "blur(.29em)" },
+      lift: { opacity: .2, transform: "translateY(.52em)" }
+    }[this.options.letters];
+    if (!start || (!this.options.allowMotion &&
+        doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+      line.append(text);
+      line.normalize();
+      return;
+    }
+    const letter = doc.createElement("span");
+    letter.style.display = "inline-block";
+    letter.textContent = text;
+    line.append(letter);
+    const finish = () => {
+      if (letter.parentNode !== line) return;
+      letter.replaceWith(doc.createTextNode(text));
+      line.normalize();
+    };
+    try {
+      const animation = letter.animate([start, { opacity: 1, filter: "none", transform: "none" }],
+        { duration: 330, delay, fill: "backwards", easing: "cubic-bezier(.22,.45,.32,1)" });
+      animation.onfinish = animation.oncancel = finish;
+    } catch { finish(); }
+  }
+
   applyStyle() {
     const s = this.session;
     if (!s) return;
@@ -214,23 +265,8 @@ module.exports = class Typewriter extends Plugin {
       s.offset = end - remove + add.length;
       s.current = current;
       s.prefix = prefix;
-      const doc = s.line.ownerDocument;
-      const animate = add && add.length <= 12 &&
-        current === s.line.textContent + add && this.options.letters !== "off" &&
-        !doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (animate) {
-        const letter = doc.createElement("span");
-        letter.className = "lt-new";
-        letter.textContent = add;
-        const finish = () => {
-          if (letter.parentNode !== s.line) return;
-          letter.replaceWith(doc.createTextNode(add));
-          s.line.normalize();
-        };
-        letter.onanimationend = finish;
-        letter.onanimationcancel = finish;
-        s.line.append(letter);
-        if (!letter.getAnimations().length) finish();
+      if (add && add.length <= 12 && current === s.line.textContent + add) {
+        this.showLetter(s.line, add);
       } else {
         s.line.textContent = current;
       }

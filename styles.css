@@ -70,11 +70,3 @@
   .lt-paper[data-motion="pulse"]:focus-within .lt-caret { animation: lt-pulse 1.8s ease-in-out infinite; }
 }
 .lt-paper[data-shape="bar"] .lt-caret { width: 1.5px; border-radius: 1px; }
-@keyframes lt-ink { from { opacity: .38; } to { opacity: 1; } }
-@keyframes lt-focus { from { opacity: .55; filter: blur(.09em); } to { opacity: 1; filter: blur(0); } }
-@keyframes lt-lift { from { opacity: .45; bottom: -.14em; } to { opacity: 1; bottom: 0; } }
-@media (prefers-reduced-motion: no-preference) {
-  .lt-paper[data-letters="ink"] .lt-new { animation: lt-ink 135ms ease-out; }
-  .lt-paper[data-letters="focus"] .lt-new { animation: lt-focus 170ms ease-out; display: inline-block; }
-  .lt-paper[data-letters="lift"] .lt-new { animation: lt-lift 155ms ease-out; position: relative; }
-}
