@@ -86,6 +86,7 @@ class Options extends PluginSettingTab {
     }
     preview();
     for (const [key, name] of [
+      ["fadeDelete", "Плавное исчезновение при удалении"],
       ["normalLetters", "Использовать появление букв в обычном режиме"],
       ["erase", "Разрешить Backspace в текущем абзаце"],
       ["paste", "Разрешить вставку простого текста"]
@@ -101,7 +102,7 @@ class Options extends PluginSettingTab {
 
 module.exports = class Typewriter extends Plugin {
   async onload() {
-    this.options = { size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    this.options = { fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
     if (this.options.shape === "machine") this.options.shape = "bar";
     if (this.options.motion === "strike") this.options.motion = "still";
     this.registerEditorExtension(this.letterExtension());
@@ -228,6 +229,53 @@ module.exports = class Typewriter extends Plugin {
     focus();
   }
 
+  canFade(doc) {
+    return this.options.fadeDelete && (this.options.allowMotion ||
+      !doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  fadeGlyph(host, text, position) {
+    host.querySelector(".lt-deleted")?.remove();
+    const glyph = host.ownerDocument.createElement("span");
+    glyph.className = "lt-deleted";
+    glyph.setAttribute("aria-hidden", "true");
+    glyph.textContent = text;
+    Object.assign(glyph.style, {
+      position: "absolute", pointerEvents: "none", userSelect: "none",
+      whiteSpace: "pre", zIndex: "2", ...position
+    });
+    host.append(glyph);
+    const fade = glyph.animate([{ opacity: .9 }, { opacity: 0 }],
+      { duration: 185, easing: "ease-out", fill: "forwards" });
+    fade.onfinish = fade.oncancel = () => glyph.remove();
+  }
+
+  fadeEditorDeletion(update) {
+    const { view, startState, transactions } = update;
+    if (transactions.length !== 1 || !(transactions[0].isUserEvent("delete") || transactions[0].isUserEvent("input.type")) ||
+        !startState.selection.main.empty || startState.selection.ranges.length !== 1 ||
+        !this.canFade(view.dom.ownerDocument)) return;
+    update.changes.iterChanges((a, b, from, to) => {
+      if (from !== to || b <= a || b - a > 32) return;
+      const text = startState.sliceDoc(a, b);
+      if (!text.trim() || new Intl.Segmenter().segment(text).containing(0).segment !== text) return;
+      view.requestMeasure({
+        read: v => {
+          if (v.state.doc !== update.state.doc || !v.hasFocus) return;
+          const point = v.coordsAtPos(from);
+          if (!point) return;
+          const box = v.dom.getBoundingClientRect();
+          const node = v.domAtPos(from).node;
+          const style = v.dom.ownerDocument.defaultView.getComputedStyle(
+            node.nodeType === 1 ? node : node.parentElement);
+          return { left: point.left - box.left + "px", top: point.top - box.top + "px",
+            font: style.font, color: style.color, lineHeight: point.bottom - point.top + "px" };
+        },
+        write: pos => { if (pos) this.fadeGlyph(view.dom, text, pos); }
+      });
+    });
+  }
+
   letterExtension() {
     const { ViewPlugin, Decoration } = require("@codemirror/view");
     const plugin = this;
@@ -244,7 +292,9 @@ module.exports = class Typewriter extends Plugin {
           });
         }
         if (!update.docChanged || !plugin.options.normalLetters || plugin.session ||
-            view.composing || !view.hasFocus || !plugin.letterStart(view.dom.ownerDocument)) return;
+            view.composing || !view.hasFocus) return;
+        plugin.fadeEditorDeletion(update);
+        if (!plugin.letterStart(view.dom.ownerDocument)) return;
         const add = [];
         for (const tr of update.transactions) {
           if (tr.state !== update.state) continue;
@@ -375,8 +425,17 @@ module.exports = class Typewriter extends Plugin {
     if (s.offset <= s.floor) return;
     const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s.current);
     const current = s.current.slice(0, Math.max(s.current.length - (s.offset - s.floor), segments.containing(s.current.length - 1).index));
-    this.write(s, s.current.length - current.length + (current ? 0 : s.prefix.length),
-      "", current, current ? s.prefix : "");
+    const removed = s.current.slice(current.length);
+    const fade = this.canFade(s.paper.ownerDocument);
+    const width = fade ? s.line.getBoundingClientRect().width : 0;
+    if (!this.write(s, removed.length + (current ? 0 : s.prefix.length),
+      "", current, current ? s.prefix : "")) return;
+    if (!fade) return;
+    const dx = width - s.line.getBoundingClientRect().width;
+    s.slide?.cancel();
+    s.slide = s.line.animate([{ translate: -dx + "px" }, { translate: "0px" }],
+      { duration: 185, easing: "ease-in" });
+    this.fadeGlyph(s.paper, removed, { right: "50%", top: "50%", transform: "translateY(-50%)" });
   }
 
   write(s, remove, add, current, prefix) {
@@ -393,6 +452,10 @@ module.exports = class Typewriter extends Plugin {
       s.offset = end - remove + add.length;
       s.current = current;
       s.prefix = prefix;
+      if (add || !current) {
+        s.slide?.cancel();
+        s.paper.querySelector(".lt-deleted")?.remove();
+      }
       if (add && add.length <= 12 && current === s.line.textContent + add) {
         this.showLetter(s.line, add);
       } else {
