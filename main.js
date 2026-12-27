@@ -5,12 +5,19 @@ class Options extends PluginSettingTab {
     this.containerEl.empty();
     const sample = this.containerEl.ownerDocument.createElement("span");
     const preview = () => {
+      this.plugin.applyFont(sample);
       sample.replaceChildren();
       for (const [i, ch] of [..."Пример"].entries()) {
         this.plugin.showLetter(sample, ch, i * 95);
       }
     };
     for (const [key, name, choices] of [
+      ["size", "Размер шрифта", { auto: "Как в Obsidian", ...Object.fromEntries(
+        Array.from({ length: 49 }, (_, i) => [String(i + 12), (i + 12) + " px"])) }],
+      ["family", "Шрифт", { auto: "Как в Obsidian", serif: "С засечками", sans: "Без засечек",
+        mono: "Моноширинный", Georgia: "Georgia", Menlo: "Menlo", Courier: "Courier New", Times: "Times New Roman" }],
+      ["face", "Начертание", { normal: "Обычное", light: "Светлое", medium: "Среднее",
+        bold: "Жирное", italic: "Курсив", boldItalic: "Жирный курсив" }],
       ["shape", "Форма каретки", { bar: "Черта", block: "Блок", underline: "Подчёркивание", frame: "Рамка" }],
       ["motion", "Анимация каретки", { blink: "Мигание", pulse: "Пульсация", still: "Без анимации" }],
       ["letters", "Появление букв", { ink: "Проявление", focus: "Фокус", lift: "Подъём", drop: "Опущение", off: "Без анимации" }],
@@ -24,10 +31,10 @@ class Options extends PluginSettingTab {
           await this.plugin.saveData(this.plugin.options);
         }));
     }
-    const demo = new Setting(this.containerEl).setName("Проверка эффекта")
+    new Setting(this.containerEl).setName("Проверка эффекта")
       .addButton(b => b.setButtonText("Повторить").onClick(preview));
-    sample.style.fontSize = "22px";
-    demo.controlEl.prepend(sample);
+    sample.style.cssText = "display:block;text-align:center;line-height:1.6;overflow-wrap:anywhere";
+    this.containerEl.append(sample);
     if (sample.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       new Setting(this.containerEl).setName("Разрешить анимацию букв при уменьшении движения")
         .setDesc("Система ограничивает движение. Включите, чтобы увидеть выбранный эффект.")
@@ -53,7 +60,7 @@ class Options extends PluginSettingTab {
 
 module.exports = class Typewriter extends Plugin {
   async onload() {
-    this.options = { erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    this.options = { size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
     if (this.options.shape === "machine") this.options.shape = "bar";
     if (this.options.motion === "strike") this.options.motion = "still";
     this.addSettingTab(new Options(this.app, this));
@@ -142,7 +149,7 @@ module.exports = class Typewriter extends Plugin {
       if (mod && e.code === "KeyV") return;
       if (e.key === "Escape") {
         e.preventDefault();
-        if (paper.classList.contains("lt-clean")) this.clean();
+        if (paper.classList.contains("lt-clean")) paper.classList.remove("lt-clean");
         else this.stop();
       } else if (e.key === "Enter") {
         e.preventDefault();
@@ -209,10 +216,24 @@ module.exports = class Typewriter extends Plugin {
     } catch { finish(); }
   }
 
+  applyFont(element) {
+    const { size, family, face } = this.options;
+    const fonts = {
+      serif: "serif", sans: "sans-serif", mono: "var(--font-monospace, monospace)",
+      Georgia: "Georgia, serif", Menlo: "Menlo, monospace",
+      Courier: '"Courier New", monospace', Times: '"Times New Roman", serif'
+    };
+    element.style.fontFamily = fonts[family] || "var(--font-text, serif)";
+    element.style.fontSize = Number(size) ? size + "px" : "var(--font-text-size, 18px)";
+    element.style.fontWeight = String(({ light: 300, medium: 500, bold: 700, boldItalic: 700 })[face] || 400);
+    element.style.fontStyle = ["italic", "boldItalic"].includes(face) ? "italic" : "normal";
+  }
+
   applyStyle() {
     const s = this.session;
     if (!s) return;
 
+    this.applyFont(s.paper);
     for (const key of ["shape", "motion", "fade", "letters"]) s.paper.dataset[key] = this.options[key];
   }
 
@@ -220,7 +241,8 @@ module.exports = class Typewriter extends Plugin {
     if (!this.session) this.start();
     const s = this.session;
     if (!s) return;
-    s.paper.classList.toggle("lt-clean");
+    if (s.paper.classList.contains("lt-clean")) return this.stop();
+    s.paper.classList.add("lt-clean");
     s.input.focus({ preventScroll: true });
   }
 
@@ -262,6 +284,7 @@ module.exports = class Typewriter extends Plugin {
     try {
       if (remove || add) ed.replaceRange(add, ed.offsetToPos(end - remove), ed.offsetToPos(end));
       if (ed.getValue() !== next) return this.conflict();
+      if (next !== s.expected) s.changed = true;
       s.expected = next;
       s.offset = end - remove + add.length;
       s.current = current;
@@ -297,9 +320,9 @@ module.exports = class Typewriter extends Plugin {
     s.observer.disconnect();
     s.paper.remove();
     if (restore && this.valid(s) && s.editor.getValue() === s.expected) {
-      this.save(s);
-      s.editor.setCursor(s.editor.offsetToPos(s.offset));
       s.editor.focus();
+      s.editor.setCursor(s.editor.offsetToPos(s.offset));
+      if (s.changed) this.save(s);
     }
   }
 
