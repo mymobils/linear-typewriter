@@ -1,7 +1,8 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-dest="$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/MYNOTES/.obsidian/plugins/linear-typewriter"
+vault=$(osascript -e 'POSIX path of (choose folder with prompt "Выберите папку хранилища Obsidian")')
+dest="${vault%/}/.obsidian/plugins/linear-typewriter"
 if [[ ! -d "$dest" ]]; then echo "Не найдена папка $dest"; exit 1; fi
 files=(main.js styles.css manifest.json)
 for f in "${files[@]}"; do

@@ -22,5 +22,6 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$version" = "$GITHUB_REF_NAME"; fi
           node --check main.js
           files=(main.js styles.css manifest.json)
-          if [[ -f "MYNOTES-$version.zip" ]]; then files+=("MYNOTES-$version.zip"); fi
+          zip -q "linear-typewriter-$version.zip" main.js manifest.json styles.css Update.command README.md
+          files+=("linear-typewriter-$version.zip")
           gh release create "$version" "${files[@]}" --target "$GITHUB_SHA" --title "Linear Typewriter $version" --notes "Obsidian BRAT · mymobils/linear-typewriter"
