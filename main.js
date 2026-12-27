@@ -10,13 +10,13 @@ class Options extends PluginSettingTab {
       return section;
     };
     const flow = group("Исчезающий текст", true);
-    const type = group("Шрифт и цвета");
+    const type = group("Шрифт и цвета линейного режима");
     const cursor = group("Каретка и анимация");
     const linear = group("Линейный набор и ввод");
     const normal = group("Обычный редактор");
     const opts = this.plugin.options;
     const save = () => {
-      this.plugin.applyStyle();
+      this.plugin.activeFlow?.refresh();
       return this.plugin.saveData(opts);
     };
     const choice = (key, name, values) => new Setting(flow).setName(name).addDropdown(menu =>
@@ -37,10 +37,12 @@ class Options extends PluginSettingTab {
         }));
       return row;
     };
+    choice("direction", "Где гасить текст", { both: "С обеих сторон", before: "До курсора", after: "После курсора" });
     choice("pause", "При остановке", { hold: "Держать", vanish: "Исчезать" });
     const duration = range("seconds", "Время исчезновения", 1, 30, 1, " с");
     duration.settingEl.hidden = opts.pause !== "vanish";
-    range("trail", "Видимый текст", 10, 300, 5, " знаков");
+    range("clearChars", "Без затухания", 0, 50, 1, " знаков");
+    range("trail", "Полное затухание через", 10, 300, 5, " знаков");
     range("residual", "Остаточная видимость", 0, 50, 5, "%");
     choice("effect", "Затухание", { fade: "Прозрачность", both: "С лёгким размытием", blur: "С сильным размытием" });
 
@@ -135,7 +137,13 @@ class Options extends PluginSettingTab {
       .addButton(b => b.setButtonText("Повторить").onClick(preview));
     sample.className = "lt-preview";
     sample.style.cssText = "display:block;padding:16px;border-radius:8px;text-align:center;line-height:1.6;overflow-wrap:anywhere";
-    this.containerEl.prepend(sample);
+    type.querySelector("summary").after(sample);
+    const guide = this.containerEl.createDiv({cls:"lt-guide"});
+    this.containerEl.prepend(guide);
+    guide.createEl("strong", {text:"Два режима набора"});
+    guide.createEl("p", {text:"Линейный набор — одна строка движется влево, каретка остаётся в центре. «Чистый лист» скрывает панели."});
+    guide.createEl("p", {text:"Исчезающий текст — обычный редактор с затуханием вокруг каретки. Переносы, выравнивание и положение текста сохраняются."});
+    guide.createEl("small", {text:"Запуск через палитру команд. На Mac — ⌘⌥⇧L и ⌘⌥⇧D, на Windows и Linux — Ctrl+Alt+Shift+L и Ctrl+Alt+Shift+D. Выход — Esc."});
     if (sample.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       new Setting(cursor).setName("Разрешить анимацию букв при уменьшении движения")
         .setDesc("Система ограничивает движение. Включите, чтобы увидеть выбранный эффект.")
@@ -176,12 +184,12 @@ module.exports = class Typewriter extends Plugin {
   }
 
   async onload() {
-    this.options = { pause: "hold", trail: 90, seconds: 5, residual: 0, effect: "fade", normalShape: false, normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
+    this.options = { direction: "both", clearChars: 10, pause: "hold", trail: 90, seconds: 5, residual: 0, effect: "fade", normalShape: false, normalCaret: false, fadeDelete: true, size: "auto", family: "auto", face: "normal", erase: true, paste: true, shape: "bar", motion: "still", letters: "ink", fade: "normal", ...await this.loadData() };
     if (this.options.shape === "machine") this.options.shape = "bar";
     if (this.options.motion === "strike") this.options.motion = "still";
     const oldNames = new Map([["Courier", "Courier New"], ["Times", "Times New Roman"], ["sans", "sans-serif"], ["mono", "monospace"]]);
     this.options.family = oldNames.get(this.options.family) || this.options.family;
-    this.registerEditorExtension(this.letterExtension());
+    this.registerEditorExtension([this.letterExtension(), this.flowExtension()]);
     this.addSettingTab(new Options(this.app, this));
     for (const [id, name, key, action] of [
       ["flow", "Исчезающий текст", "d", () => this.flow()],
@@ -194,6 +202,7 @@ module.exports = class Typewriter extends Plugin {
     const ws = this.app.workspace;
     for (const event of ["active-leaf-change", "file-open", "layout-change", "resize", "editor-change"]) {
       this.registerEvent(ws.on(event, () => {
+        if (this.activeFlow && !this.valid(this.activeFlow)) this.stopFlow();
         const s = this.session;
         if (!s) return;
         if (!this.valid(s)) this.stop(false);
@@ -211,78 +220,196 @@ module.exports = class Typewriter extends Plugin {
 
   segmenter = new Intl.Segmenter();
 
+  flowViews = new Set();
+
   flow() {
-    if (this.session?.flow) return this.stop();
+    if (this.activeFlow) return this.stopFlow();
     if (this.session) this.stop();
-    this.start(true);
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const target = [...this.flowViews].find(item => view?.contentEl.contains(item.cm.dom));
+    if (!target || view.getMode() !== "source") {
+      new Notice("Откройте заметку Markdown в режиме редактирования.");
+      return;
+    }
+    this.activeFlow = target;
+    target.file = view.file;
+    target.view = view;
+    target.refresh();
+    target.cm.focus();
   }
 
-  renderFlow(s, added = "", composition = "") {
-    const { trail, pause, seconds, residual, effect } = this.options;
-    const doc = s.paper.ownerDocument;
-    const min = residual / 100;
-    const text = s.expected.slice(s.origin, s.offset) +
-      (s.prefix === "" && !s.current && s.offset > s.floor ? "\n\n" : "") + composition;
-    // Keep the older text in the layout as one node. Only the tail needs individual styles.
-    const start = Math.max(0, text.length - trail * 6 - 64);
-    const parts = Array.from(this.segmenter.segment(text.slice(start))).slice(-trail);
-    const cut = parts.length ? start + parts[0].index : 0;
-    const old = s.nodes;
-    const nodes = new Map();
-    const prefix = doc.createElement("span");
-    prefix.textContent = text.slice(0, cut);
-    const paint = (node, level) => {
-      node.style.opacity = String(min + (1 - min) * level);
-      if (effect !== "fade") node.style.filter = level === 1 ? "" :
-        "blur(" + ((1 - level) * (effect === "blur" ? .32 : .15)) + "em)";
-    };
-    paint(prefix, 0);
-    const fragment = doc.createDocumentFragment();
-    fragment.append(prefix);
-    for (const [i, part] of parts.entries()) {
-      const index = start + part.index;
-      const previous = old?.get(index);
-      let node = previous?.textContent === part.segment ? previous : null;
-      if (!node) {
-        node = doc.createElement("span");
-        if (added && index >= text.length - added.length && added.length <= 12) {
-          this.showLetter(node, part.segment, 0, true);
-        } else node.textContent = part.segment;
+  stopFlow() {
+    const target = this.activeFlow;
+    this.activeFlow = null;
+    target?.refresh();
+  }
+
+  flowExtension() {
+    const { Decoration, ViewPlugin } = require("@codemirror/view");
+    const plugin = this;
+    return ViewPlugin.fromClass(class {
+      decorations = Decoration.none;
+      constructor(cm) {
+        this.cm = cm;
+        this.win = cm.dom.ownerDocument.defaultView;
+        this.native = !!(this.win.CSS.highlights && this.win.Highlight &&
+          this.win.CSS.supports("color","color-mix(in srgb, red 50%, transparent)"));
+        plugin.flowViews.add(this);
       }
-      const distance = parts.length - 1 - i;
-      const level = Math.min(1, (trail - distance) / (trail - Math.min(12, Math.floor(trail / 3))));
-      node.level = Math.min(level, node.level ?? 1);
-      nodes.set(index, node);
-      fragment.append(node);
-    }
-    s.nodes = nodes;
-    s.line.replaceChildren(fragment);
-    clearTimeout(s.idle);
-    cancelAnimationFrame(s.frame);
-    const draw = factor => {
-      for (const node of nodes.values()) {
-        node.level = node.baseLevel * factor;
-        paint(node, node.level);
+      clear() {
+        clearTimeout(this.timer);
+        cancelAnimationFrame(this.frame);
+        this.cm.dom.style.removeProperty("--lt-idle");
       }
-    };
-    for (const node of nodes.values()) node.baseLevel = node.level;
-    draw(1);
-    if (pause === "vanish") {
-      s.idle = setTimeout(() => {
-        const begin = performance.now();
-        const tick = now => {
-          const left = Math.max(0, Math.min(1, 1 - (now - begin) / (seconds * 1000)));
-          draw(left);
-          if (left > 0) s.frame = requestAnimationFrame(tick);
+      removePaint() {
+        for (const key of this.keys || []) this.win.CSS.highlights.delete(key);
+        this.keys = [];
+        this.sheet?.remove();
+        this.sheet = null;
+      }
+      paint() {
+        if (plugin.activeFlow !== this) return;
+        const cm = this.cm, doc = cm.dom.ownerDocument;
+        const { effect, residual } = plugin.options;
+        if (!this.sheet) {
+          this.sheet = doc.createElement("style");
+          const rules = [];
+          for (let i = 0; i <= 48; i++) {
+            const amount = (100 - residual) * i / 48;
+            const alpha = "calc(" + residual + "% + " + amount + "% * var(--lt-idle, 1))";
+            const mix = "color-mix(in srgb, currentColor " + alpha + ", transparent)";
+            const radius = (effect === "blur" ? .3 : .14) * (1-i/48);
+            const shadow = effect === "fade" || i === 48 ? "none" : "0 0 " + radius + "em " + mix;
+            rules.push("::highlight(lt-trail-" + i + "){color:" + mix + ";text-shadow:" + shadow + "}");
+          }
+          this.sheet.textContent = rules.join("\n");
+          doc.head.append(this.sheet);
+        }
+        const groups = new Map();
+        for (const {from,to,light} of this.ranges) {
+          for (const visible of cm.visibleRanges) {
+            const a = Math.max(from,visible.from), b = Math.min(to,visible.to);
+            if (a >= b) continue;
+            const left = cm.domAtPos(a,1), right = cm.domAtPos(b,-1);
+            const range = doc.createRange();
+            range.setStart(left.node,left.offset);
+            range.setEnd(right.node,right.offset);
+            const key = "lt-trail-" + Math.round(light * 48);
+            if (!groups.has(key)) groups.set(key,new this.win.Highlight());
+            groups.get(key).add(range);
+          }
+        }
+        for (const key of this.keys || []) if (!groups.has(key)) this.win.CSS.highlights.delete(key);
+        this.keys = [...groups.keys()];
+        for (const [key, group] of groups) this.win.CSS.highlights.set(key,group);
+      }
+      rebuild() {
+        const ranges = this.build();
+        if (!this.native) {
+          this.decorations = Decoration.set(ranges,true);
+          return;
+        }
+        this.ranges = ranges;
+        this.queuePaint();
+      }
+      queuePaint() {
+        if (this.pending) return;
+        this.pending = true;
+        queueMicrotask(() => { this.pending = false; this.paint(); });
+      }
+      refresh() {
+        this.clear();
+        this.levels = new Map();
+        this.removePaint();
+        this.decorations = Decoration.none;
+        if (plugin.activeFlow === this) this.rebuild();
+        this.cm.dispatch({});
+        if (plugin.activeFlow === this) this.schedule();
+      }
+      schedule() {
+        this.clear();
+        this.factor = 1;
+        if (plugin.options.pause !== "vanish") return;
+        this.timer = setTimeout(() => {
+          const start = performance.now();
+          const draw = now => {
+            this.factor = Math.max(0, Math.min(1, 1 - (now - start) / (1000 * plugin.options.seconds)));
+            this.cm.dom.style.setProperty("--lt-idle", String(this.factor));
+            if (this.factor) this.frame = requestAnimationFrame(draw);
+          };
+          this.frame = requestAnimationFrame(draw);
+        }, 700);
+      }
+      update(u) {
+        if (plugin.activeFlow !== this) return;
+        if (u.docChanged || u.selectionSet) {
+          const next = new Map();
+          if (u.docChanged && plugin.options.pause === "vanish") {
+            for (const [pos, level] of this.levels) {
+              next.set(u.changes.mapPos(pos, 1), level * this.factor);
+            }
+          }
+          this.levels = next;
+          this.schedule();
+        }
+        if (u.docChanged || u.selectionSet || u.viewportChanged || u.geometryChanged)
+          this.rebuild();
+        else if (this.native) this.queuePaint();
+      }
+      build() {
+        const { doc, selection } = this.cm.state;
+        const { trail, residual, effect, direction, clearChars } = plugin.options;
+        const head = selection.main.head;
+        const left = direction !== "after", right = direction !== "before";
+        const start = Math.max(0, head - trail * 8);
+        const end = Math.min(doc.length, head + trail * 8);
+        const before = left ? Array.from(plugin.segmenter.segment(doc.sliceString(start, head))).slice(-trail) : [];
+        const after = right ? Array.from(plugin.segmenter.segment(doc.sliceString(head, end))).slice(0, trail) : [];
+        const ranges = [];
+        const min = residual / 100;
+        const mark = (from, to, light) => {
+          if (from >= to) return;
+          if (this.native) return ranges.push({from,to,light});
+          const blur = effect === "fade" ? "" : "filter:blur(" + ((1-light)*(effect === "blur" ? .32 : .15)) + "em);";
+          const style = "opacity:calc(" + min + " + " + ((1-min)*light) + " * var(--lt-idle, 1));" + blur;
+          ranges.push(Decoration.mark({class:"lt-distance",attributes:{style}}).range(from,to));
         };
-        s.frame = requestAnimationFrame(tick);
-      }, 700);
-    }
-    const strip = s.line.parentElement;
-    strip.scrollTop = strip.scrollHeight;
+        const old = this.levels;
+        this.levels = new Map();
+        const near = (pos, part, distance) => {
+          const full = Math.min(clearChars, trail - 1);
+          const light = Math.min(1, (trail-distance)/(trail-full), old.get(pos) ?? 1);
+          this.levels.set(pos, light);
+          if (part.segment !== "\n") mark(pos, pos + part.segment.length, light);
+        };
+        if (left) mark(0, before.length ? start + before[0].index : head, 0);
+        before.forEach((part,i) => near(start+part.index,part,before.length-i-1));
+        after.forEach((part,i) => near(head+part.index,part,i));
+        if (right) mark(head + (after.length ? after.at(-1).index + after.at(-1).segment.length : 0), doc.length, 0);
+        return ranges;
+      }
+      destroy() {
+        this.clear();
+        this.removePaint();
+        plugin.flowViews.delete(this);
+        if (plugin.activeFlow === this) plugin.activeFlow = null;
+      }
+    }, {
+      decorations: item => item.decorations,
+      eventHandlers: {
+        keydown(e, view) {
+          if (plugin.activeFlow?.cm === view && e.key === "Escape" && !e.isComposing) {
+            plugin.stopFlow();
+            return true;
+          }
+          return false;
+        }
+      }
+    });
   }
 
-  start(flow = false) {
+  start() {
+    this.stopFlow();
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view?.file || view.getMode() !== "source") {
       new Notice("Откройте заметку Markdown в режиме редактирования.");
@@ -304,11 +431,6 @@ module.exports = class Typewriter extends Plugin {
     const caret = doc.createElement("div");
     caret.className = "lt-caret";
     paper.append(strip, caret, input);
-    if (flow) {
-      paper.classList.add("lt-flow");
-      input.setAttribute("aria-label", "Исчезающий текст");
-      strip.append(caret);
-    }
     doc.body.append(paper);
     const editor = view.editor;
     const row = editor.getCursor().line;
@@ -317,7 +439,7 @@ module.exports = class Typewriter extends Plugin {
     line.textContent = current;
     const s = this.session = {
       view, file: view.file, editor, paper, line, input, caret,
-      flow, origin: offset - current.length, expected: editor.getValue(), current, offset, floor: offset, prefix: "", composing: false,
+      expected: editor.getValue(), current, offset, floor: offset, prefix: "", composing: false,
       fit() {
         const r = view.contentEl.getBoundingClientRect();
         for (const k of ["top", "left", "width", "height"]) paper.style[k] = r[k] + "px";
@@ -326,12 +448,7 @@ module.exports = class Typewriter extends Plugin {
     this.applyStyle();
     s.fit();
     s.observer = new doc.defaultView.ResizeObserver(s.fit);
-    if (flow) this.renderFlow(s);
     s.observer.observe(view.contentEl);
-    if (flow) {
-      s.wrapObserver = new doc.defaultView.ResizeObserver(() => { strip.scrollTop = strip.scrollHeight; });
-      s.wrapObserver.observe(strip);
-    }
     const focus = () => input.focus({ preventScroll: true });
     paper.onpointerdown = e => { e.preventDefault(); focus(); };
     for (const type of ["wheel", "dragover", "drop", "contextmenu", "selectstart", "auxclick"]) {
@@ -379,14 +496,12 @@ module.exports = class Typewriter extends Plugin {
     };
     input.oninput = () => {
       if (s.composing) {
-        if (flow) this.renderFlow(s, "", input.value);
-        else line.textContent = s.current + input.value;
+        line.textContent = s.current + input.value;
         return;
       }
       const value = input.value;
       input.value = "";
-      if (flow && !value) this.renderFlow(s);
-      if (!flow && line.textContent !== s.current) line.textContent = s.current;
+      if (line.textContent !== s.current) line.textContent = s.current;
       if (value && this.session === s) this.append(value);
     };
     focus();
@@ -397,7 +512,7 @@ module.exports = class Typewriter extends Plugin {
       !doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }
 
-  fadeGlyph(host, text, position, level = 1) {
+  fadeGlyph(host, text, position) {
     host.querySelector(".lt-deleted")?.remove();
     const glyph = host.ownerDocument.createElement("span");
     glyph.className = "lt-deleted";
@@ -408,7 +523,7 @@ module.exports = class Typewriter extends Plugin {
       whiteSpace: "pre", zIndex: "2", ...position
     });
     host.append(glyph);
-    const fade = glyph.animate([{ opacity: .9 * level }, { opacity: 0 }],
+    const fade = glyph.animate([{ opacity: .9 }, { opacity: 0 }],
       { duration: 185, easing: "ease-out", fill: "forwards" });
     fade.onfinish = fade.oncancel = () => glyph.remove();
   }
@@ -524,17 +639,16 @@ module.exports = class Typewriter extends Plugin {
     return start;
   }
 
-  showLetter(line, text, delay = 0, inline = false) {
+  showLetter(line, text, delay = 0) {
     const doc = line.ownerDocument;
-    const start = this.letterStart(doc, inline);
+    const start = this.letterStart(doc);
     if (!start) {
       line.append(text);
       line.normalize();
       return;
     }
     const letter = doc.createElement("span");
-    if (inline) letter.style.position = "relative";
-    else letter.style.display = "inline-block";
+    letter.style.display = "inline-block";
     letter.textContent = text;
     line.append(letter);
     const finish = () => {
@@ -543,7 +657,7 @@ module.exports = class Typewriter extends Plugin {
       line.normalize();
     };
     try {
-      const animation = letter.animate([start, { opacity: 1, filter: "none", transform: "none", top: "0px" }],
+      const animation = letter.animate([start, { opacity: 1, filter: "none", transform: "none" }],
         this.timing(delay));
       animation.onfinish = animation.oncancel = finish;
     } catch { finish(); }
@@ -569,7 +683,6 @@ module.exports = class Typewriter extends Plugin {
     if (!s) return;
 
     this.applyFont(s.paper);
-    if (s.flow && s.nodes) this.renderFlow(s);
     for (const key of ["shape", "motion", "fade", "letters"]) s.paper.dataset[key] = this.options[key];
   }
 
@@ -609,20 +722,10 @@ module.exports = class Typewriter extends Plugin {
     const current = s.current.slice(0, Math.max(s.current.length - (s.offset - s.floor), segments.containing(s.current.length - 1).index));
     const removed = s.current.slice(current.length);
     const fade = this.canFade(s.paper.ownerDocument);
-    const last = s.flow && s.line.lastElementChild;
-    const rect = fade && last && last.level > 0 ? last.getBoundingClientRect() : null;
     const width = fade ? s.line.getBoundingClientRect().width : 0;
     if (!this.write(s, removed.length + (current ? 0 : s.prefix.length),
       "", current, current ? s.prefix : "")) return;
     if (!fade) return;
-    if (s.flow) {
-      if (rect && removed.trim()) {
-        const box = s.paper.getBoundingClientRect();
-        this.fadeGlyph(s.paper, removed, { left: rect.left - box.left + "px",
-          top: rect.top - box.top + "px", lineHeight: rect.height + "px" }, last.level);
-      }
-      return;
-    }
     const dx = width - s.line.getBoundingClientRect().width;
     s.slide?.cancel();
     s.slide = s.line.animate([{ translate: -dx + "px" }, { translate: "0px" }],
@@ -644,13 +747,11 @@ module.exports = class Typewriter extends Plugin {
       s.offset = end - remove + add.length;
       s.current = current;
       s.prefix = prefix;
-      if (s.flow) s.paper.querySelector(".lt-deleted")?.remove();
       if (add || !current) {
         s.slide?.cancel();
         s.paper.querySelector(".lt-deleted")?.remove();
       }
-      if (s.flow) this.renderFlow(s, add);
-      else if (add && add.length <= 12 && current === s.line.textContent + add) {
+      if (add && add.length <= 12 && current === s.line.textContent + add) {
         this.showLetter(s.line, add);
       } else {
         s.line.textContent = current;
@@ -678,9 +779,6 @@ module.exports = class Typewriter extends Plugin {
     const s = this.session;
     if (!s) return;
     this.session = null;
-    clearTimeout(s.idle);
-    cancelAnimationFrame(s.frame);
-    s.wrapObserver?.disconnect();
     s.observer.disconnect();
     s.paper.remove();
     if (restore && this.valid(s) && s.editor.getValue() === s.expected) {

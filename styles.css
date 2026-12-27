@@ -121,29 +121,6 @@
 .lt-section .setting-item[hidden] { display: none; }
 .lt-section .setting-item-control { flex-shrink: 1; }
 .lt-section input[type=text] { max-width: 13em; }
-.lt-paper.lt-flow .lt-strip {
-  mask-image: none;
-  overflow: hidden;
-  padding: 8% 5%;
-  box-sizing: border-box;
-  max-width: 78ch;
-  margin: auto;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.lt-paper.lt-flow .lt-line {
-  display: inline;
-  position: static;
-  white-space: inherit;
-  transform: none;
-}
-.lt-paper.lt-flow .lt-caret {
-  position: relative;
-  display: inline-block;
-  top: auto;
-  left: auto;
-  transform: none;
-  vertical-align: middle;
-  margin-right: -.9em;
-}
-.lt-paper.lt-flow[data-shape="underline"] .lt-caret { vertical-align: baseline; margin-top: 0; }
+.lt-guide { padding: 12px 14px; background: var(--background-secondary); border-radius: 8px; }
+.lt-guide p { margin: 6px 0; font-size: var(--font-ui-small); }
+.lt-guide small { color: var(--text-muted); }
