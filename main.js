@@ -229,6 +229,7 @@ module.exports = class Typewriter extends Plugin {
     }
     this.addRibbonIcon("type", "Линейный набор", () => this.session ? this.stop() : this.start());
     const ws = this.app.workspace;
+    this.registerEvent(ws.on("css-change", () => this.activeFlow?.native && this.activeFlow.queuePaint()));
     for (const event of ["active-leaf-change", "file-open", "layout-change", "resize", "editor-change"]) {
       this.registerEvent(ws.on(event, () => {
         if (this.activeFlow && !this.valid(this.activeFlow)) this.stopFlow();
@@ -302,33 +303,52 @@ module.exports = class Typewriter extends Plugin {
         const { effect, finish, oldColor } = plugin.options;
         const residual = finish === "dim" ? plugin.options.residual : 0;
         const target = finish === "tint" ? oldColor : "transparent";
-        if (!this.sheet) {
-          this.sheet = doc.createElement("style");
-          const rules = [];
-          for (let i = 0; i <= 48; i++) {
-            const amount = (100 - residual) * i / 48;
-            const alpha = "calc(" + residual + "% + " + amount + "% * var(--lt-idle, 1))";
-            const mix = "color-mix(in srgb, currentColor " + alpha + ", " + target + ")";
-            const radius = (effect === "blur" ? .3 : .14) * (1-i/48);
-            const shadow = effect === "fade" || i === 48 ? "none" : "0 0 " + radius + "em " + mix;
-            rules.push("::highlight(lt-trail-" + i + "){color:" + mix + ";text-shadow:" + shadow + "}");
-          }
-          this.sheet.textContent = rules.join("\n");
-          doc.head.append(this.sheet);
-        }
-        const groups = new Map();
-        for (const {from,to,light} of this.ranges) {
-          for (const visible of cm.visibleRanges) {
-            const a = Math.max(from,visible.from), b = Math.min(to,visible.to);
-            if (a >= b) continue;
-            const left = cm.domAtPos(a,1), right = cm.domAtPos(b,-1);
+        // Highlight currentColor can resolve to black instead of the originating text.
+        // Read actual theme colors without changing the editor DOM or its metrics.
+        const groups = new Map(), colors = new Map(), palette = new Map();
+        const walker = doc.createTreeWalker(cm.contentDOM, 4);
+        let cursor = 0;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const el = node.parentElement;
+          if (!node.length || !el.isContentEditable) continue;
+          const start = cm.posAtDOM(node, 0), end = start + node.length;
+          while (cursor < this.ranges.length && this.ranges[cursor].to <= start) cursor++;
+          for (let n = cursor; n < this.ranges.length; n++) {
+            const { from, to, light } = this.ranges[n];
+            if (from >= end) break;
+            if (light === 1 && plugin.options.pause === "hold") continue;
+            const i = Math.round(light * 48);
+            let source = "transparent";
+            if (i || residual) {
+              if (!colors.has(el)) colors.set(el, this.win.getComputedStyle(el).color);
+              source = colors.get(el);
+            }
+            if (!palette.has(source)) palette.set(source, palette.size);
+            const key = "lt-trail-" + palette.get(source) + "-" + i;
             const range = doc.createRange();
-            range.setStart(left.node,left.offset);
-            range.setEnd(right.node,right.offset);
-            const key = "lt-trail-" + Math.round(light * 48);
-            if (!groups.has(key)) groups.set(key,new this.win.Highlight());
+            range.setStart(node, Math.max(0, from - start));
+            range.setEnd(node, Math.min(node.length, to - start));
+            if (!groups.has(key)) groups.set(key, new this.win.Highlight());
             groups.get(key).add(range);
           }
+        }
+        const signature = JSON.stringify([...palette.keys()]);
+        if (!this.sheet || signature !== this.palette) {
+          this.palette = signature;
+          const rules = [];
+          for (const [source, id] of palette) {
+            for (let i = 0; i <= 48; i++) {
+              const amount = (100 - residual) * i / 48;
+              const alpha = "calc(" + residual + "% + " + amount + "% * var(--lt-idle, 1))";
+              const mix = "color-mix(in srgb, " + source + " " + alpha + ", " + target + ")";
+              const radius = (effect === "blur" ? .3 : .14) * (1-i/48);
+              const shadow = effect === "fade" || i === 48 ? "none" : "0 0 " + radius + "em " + mix;
+              rules.push("::highlight(lt-trail-" + id + "-" + i + "){color:" + mix + ";text-shadow:" + shadow + "}");
+            }
+          }
+          this.sheet ??= doc.createElement("style");
+          this.sheet.textContent = rules.join("\n");
+          if (!this.sheet.isConnected) doc.head.append(this.sheet);
         }
         for (const key of this.keys || []) if (!groups.has(key)) this.win.CSS.highlights.delete(key);
         this.keys = [...groups.keys()];
