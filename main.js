@@ -243,7 +243,11 @@ module.exports = class Typewriter extends Plugin {
     if (this.activeFlow) return this.stopFlow();
     if (this.session) this.stop();
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    const target = [...this.flowViews].find(item => view?.contentEl.contains(item.cm.dom));
+    // Embedded editors can register before the note's own CodeMirror instance.
+    const candidates = [...this.flowViews].filter(item => view?.contentEl.contains(item.cm.dom));
+    const target = candidates.find(item => item.cm === view?.editor?.cm)
+      ?? candidates.find(item => item.cm.hasFocus)
+      ?? candidates[0];
     if (!target || view.getMode() !== "source") {
       new Notice("Откройте заметку Markdown в режиме редактирования.");
       return;
@@ -270,7 +274,8 @@ module.exports = class Typewriter extends Plugin {
       constructor(cm) {
         this.cm = cm;
         this.win = cm.dom.ownerDocument.defaultView;
-        this.native = !!(this.win.CSS.highlights && this.win.Highlight &&
+        this.native = !!(this.win.CSS?.highlights && this.win.Highlight &&
+          typeof this.win.StaticRange === "function" &&
           this.win.CSS.supports("color","color-mix(in srgb, red 50%, transparent)"));
         plugin.flowViews.add(this);
       }
